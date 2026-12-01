@@ -589,6 +589,15 @@
       "button_label": "  Find  ",
       "button_variant": "filled",
       "button_color": "blue"
+    },
+    {
+      "id": "find_mtu",
+      "label": "Find MTU",
+      "description": "Measures the largest packet that can pass through Dispatcharr's connection, including any VPN, and recommends a lower MTU if the current one is too high. Takes 10 to 30 seconds; does not run a speedtest.",
+      "button_label": "  Find  ",
+      "button_variant": "filled",
+      "button_color": "blue",
+      "async": true
     }
   ]
 }
