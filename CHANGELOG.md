@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New Find MTU button: finds the largest packet that gets through Dispatcharr's connection (through the VPN, if it uses one) with "don't fragment" pings, and compares it with the connection's MTU. If big packets are being dropped, it suggests an MTU a little below the limit (20 bytes, rounded down), such as WIREGUARD_MTU=1360 for Gluetun when 1380 gets through. Status shows the last result. No new permissions.
+
 ## 2.3.0
 
 - Compared with usual: Packet Slapper keeps your last 100 results in its data folder and compares each test with your usual numbers (the median of your good tests from the last 7 days, once there are 5). Anything far off shows in the popup ("Unusual: ⬆ 43% of usual"), in a new Discord line ("📊 Compared with usual"), in the log, and Status shows your usual numbers. New "Alert: far off your usual numbers" setting (off by default). The usual numbers stay out of the Prometheus metrics.

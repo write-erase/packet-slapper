@@ -9,10 +9,13 @@ is an async action with progress and run history, and files live in the plugin's
 directory. 1.3.0 is the last release for Dispatcharr older than 0.34.
 """
 
+import errno
 import hashlib
 import ipaddress
 import json
 import shutil
+import socket
+import struct
 import logging
 import os
 import platform
@@ -67,6 +70,7 @@ _local_vpn_seen = {}     # same, for VPN check "Auto"
 _local_current_run = {}  # same, for the test in progress
 _local_last_exit_ip = {}  # same, for the last exit IP
 _local_recheck = {}      # same, for a pending recheck
+_local_mtu = {}          # same, for the last Find MTU result
 _history_lock = threading.Lock()
 
 _PROCESS_TOKEN = uuid.uuid4().hex[:8]
@@ -112,6 +116,19 @@ _PROVIDER_COUNTERS = (("live:channel:*:metadata", "total_bytes", None),)
 _VIEWER_COUNTERS = (("live:channel:*:clients:*", "bytes_sent", "ip_address"),
                     ("vod_persistent_connection:*", "bytes_sent", "client_ip"))
 _TRAFFIC_MIN_MBPS = 0.1   # below this it isn't worth mentioning
+# Find MTU: the largest packet that gets through, found with "don't fragment" pings.
+_MTU_KEY = "packet_slapper:mtu"   # the last Find MTU result, for Status
+_MTU_TARGETS = ("1.1.1.1", "8.8.8.8")
+_MTU_FLOOR = 1200        # smallest size searched; real paths are far above this
+_MTU_TRIES = 3           # pings per size, so one lost ping doesn't count as "too big"
+_MTU_TIMEOUT = 1.0       # seconds to wait for each reply
+_IP_ICMP_HEADERS = 28    # IPv4 (20) + ICMP (8) bytes on top of the ping's payload
+_MTU_MARGIN = 20         # the suggested MTU stays this far below the measured limit,
+_MTU_MIN_SUGGESTED = 1280  # rounded down to tens; not below 1280 (IPv6's minimum) when that fits
+# Linux socket options (Python doesn't always name them).
+_IP_MTU_DISCOVER = getattr(socket, "IP_MTU_DISCOVER", 10)
+_IP_PMTUDISC_DO = getattr(socket, "IP_PMTUDISC_DO", 2)
+_IP_MTU = getattr(socket, "IP_MTU", 14)
 # Recent results, so each test can be compared with your usual numbers. Kept in the data
 # folder (not Redis) so a restart doesn't wipe them.
 _HISTORY_FILE = "history.json"
@@ -2829,6 +2846,12 @@ def _describe_scheduler(settings, logger):
         good = sum(1 for h in _load_history() if h.get("ok") and time.time() - h["at"] <= _USUAL_WINDOW)
         parts.append(f"Usual numbers after {_USUAL_MIN_TESTS} tests ({good} so far)")
 
+    mtu = _load_mtu(logger)
+    if mtu:
+        ok = mtu.get("mtu", 0) >= mtu.get("route_mtu", 0)
+        mark = "\u2705" if ok else f"\u26a0 set to {mtu.get('suggested') or mtu.get('mtu')}"
+        parts.append(f"MTU {mtu.get('route_mtu')} {mark} (checked {_short_time(mtu['at'], settings)})")
+
     pending = _get_recheck(logger)
     if pending:
         names = ", ".join(pending.get("names") or [])
@@ -2853,6 +2876,174 @@ def _describe_scheduler(settings, logger):
     if not shared:
         parts.append("(this worker only: Redis unavailable)")
     return " | ".join(parts)
+
+
+def _icmp_checksum(data):
+    if len(data) % 2:
+        data += b"\0"
+    total = sum(struct.unpack(f"!{len(data) // 2}H", data))
+    total = (total >> 16) + (total & 0xFFFF)
+    total += total >> 16
+    return ~total & 0xFFFF
+
+
+class _PingBlocked(Exception):
+    """This container doesn't allow ping sockets."""
+
+
+def _route_mtu(target):
+    """The MTU Linux uses for the route to target: the VPN tunnel's (tun0, wg0) when the
+    traffic goes through one. Connecting a UDP socket sends nothing."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect((target, 9))
+        return int(sock.getsockopt(socket.IPPROTO_IP, _IP_MTU))
+    finally:
+        sock.close()
+
+
+def _ping_df(target, size, seq):
+    """Send one "don't fragment" ping of `size` bytes (the whole IP packet) and wait for its
+    reply. Returns "ok", "lost" or "too_big" (the kernel already knows it can't go)."""
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP)
+    except OSError as exc:
+        if exc.errno in (errno.EACCES, errno.EPERM, errno.EPROTONOSUPPORT):
+            raise _PingBlocked() from exc
+        raise
+    try:
+        sock.setsockopt(socket.IPPROTO_IP, _IP_MTU_DISCOVER, _IP_PMTUDISC_DO)
+        sock.settimeout(_MTU_TIMEOUT)
+        payload = bytes(range(256)) * ((size // 256) + 1)
+        payload = payload[: size - _IP_ICMP_HEADERS]
+        header = struct.pack("!BBHHH", 8, 0, 0, 0, seq)
+        packet = struct.pack("!BBHHH", 8, 0, _icmp_checksum(header + payload), 0, seq) + payload
+        try:
+            sock.sendto(packet, (target, 0))
+        except OSError as exc:
+            if exc.errno == errno.EMSGSIZE:
+                return "too_big"
+            if exc.errno in (errno.EPERM, errno.EACCES):
+                return "lost"  # a firewall on this host dropped it
+            raise
+        deadline = time.time() + _MTU_TIMEOUT
+        while time.time() < deadline:
+            try:
+                reply = sock.recv(65535)
+            except socket.timeout:
+                return "lost"
+            except OSError as exc:
+                if exc.errno == errno.EMSGSIZE:
+                    return "too_big"  # "fragmentation needed" came back
+                raise
+            # Ping sockets hand back the ICMP part only: type 0 is an echo reply.
+            if len(reply) >= 8 and reply[0] == 0 and struct.unpack("!H", reply[6:8])[0] == seq:
+                return "ok"
+        return "lost"
+    finally:
+        sock.close()
+
+
+def _gets_through(ping, target, size, seq):
+    """True if any of a few pings of this size gets an answer. 'too_big' ends it at once."""
+    for _ in range(_MTU_TRIES):
+        seq[0] = (seq[0] + 1) & 0xFFFF
+        outcome = ping(target, size, seq[0])
+        if outcome == "ok":
+            return True
+        if outcome == "too_big":
+            return False
+    return False
+
+
+def _find_mtu(target, route_mtu, ping=None, progress=None):
+    """The largest packet (bytes, IP headers included) that reaches target and comes back,
+    by binary search between _MTU_FLOOR and the route's MTU. None if even the smallest fails."""
+    ping = ping or _ping_df
+    progress = progress or (lambda percent, message=None: None)
+    seq = [0]
+    if _gets_through(ping, target, route_mtu, seq):
+        return route_mtu  # the usual case: what's configured gets through
+    if not _gets_through(ping, target, _MTU_FLOOR, seq):
+        return None
+    low, high = _MTU_FLOOR, route_mtu - 1  # low gets through; anything above high doesn't
+    steps = max(1, (high - low).bit_length())
+    done = 0
+    while low < high:
+        mid = (low + high + 1) // 2
+        if _gets_through(ping, target, mid, seq):
+            low = mid
+        else:
+            high = mid - 1
+        done += 1
+        progress(min(90, 20 + 70 * done // steps), f"Trying {mid}-byte packets")
+    return low
+
+
+def _suggested_mtu(limit):
+    """The MTU to set when packets over `limit` are dropped: a little below it, because
+    the path can shift (a new VPN server, a new route) and a few bytes too many brings the
+    stalls back, while a few bytes fewer costs almost nothing. 1380 -> 1360."""
+    suggested = (limit - _MTU_MARGIN) // 10 * 10
+    if suggested < _MTU_MIN_SUGGESTED <= limit:
+        suggested = _MTU_MIN_SUGGESTED  # 1280 still fits, and IPv6 needs it
+    return suggested
+
+
+def _run_find_mtu(settings, logger, progress=None):
+    """The Find MTU action: tries each target until one answers pings, then reports."""
+    progress = progress or (lambda percent, message=None: None)
+    progress(5, "Checking the connection's MTU")
+    for target in _MTU_TARGETS:
+        try:
+            route_mtu = _route_mtu(target)
+        except OSError as exc:
+            return {"status": "error", "message": f"Couldn't check the MTU: no route to the internet ({exc})."}
+        try:
+            progress(10, f"Pinging {target} without fragmenting")
+            mtu = _find_mtu(target, route_mtu, progress=progress)
+        except _PingBlocked:
+            return {"status": "error", "message": (
+                "Couldn't check the MTU: this container doesn't allow ping. Docker allows it by "
+                "default; check net.ipv4.ping_group_range if you changed it.")}
+        except OSError as exc:
+            logger.warning(f"Packet Slapper: Find MTU against {target} failed: {exc}")
+            continue
+        if mtu is not None:
+            break
+    else:
+        return {"status": "error", "message": (
+            "Couldn't check the MTU: pings to "
+            + " and ".join(_MTU_TARGETS) + " got no answer. Ping may be blocked on the way.")}
+
+    progress(95, "Done")
+    if mtu >= route_mtu:
+        status, message = "ok", (
+            f"\u2705 Largest packet through: {mtu} bytes, the same as this connection's MTU "
+            f"({route_mtu}). Nothing to change.")
+    else:
+        suggested = _suggested_mtu(mtu)
+        status, message = "partial", (
+            f"\u26a0 Packets over {mtu} bytes are dropped, but this connection's MTU is {route_mtu}. "
+            f"Set it to {suggested}, a little below the limit in case the path changes. "
+            f"With Gluetun and WireGuard, that's WIREGUARD_MTU={suggested}.")
+    logger.info(f"Packet Slapper: Find MTU: {message} (pinged {target})")
+    record = {"at": time.time(), "mtu": mtu, "route_mtu": route_mtu}
+    if mtu < route_mtu:
+        record["suggested"] = _suggested_mtu(mtu)
+    _redis_set(_get_redis_client(logger), _MTU_KEY, json.dumps(record))
+    _local_mtu.clear()
+    _local_mtu.update(record)
+    return dict(record, status=status, message=message, target=target)
+
+
+def _load_mtu(logger):
+    client = _get_redis_client(logger)
+    if client is not None:
+        record = _redis_get_json(client, _MTU_KEY)
+        if isinstance(record, dict):
+            return record
+    return dict(_local_mtu) or None
 
 
 def _manifest():
@@ -2942,6 +3133,10 @@ class Plugin:
 
         if action == "find_servers":
             return _describe_servers(settings, logger)
+
+        if action == "find_mtu":
+            progress = context.get("report_progress") or (lambda percent, message=None: None)
+            return _run_find_mtu(settings, logger, progress)
 
         if action == "test_webhook":
             webhook_url = settings.get("discord_webhook_url", "")
