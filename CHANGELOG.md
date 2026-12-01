@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.4.0
 
 - New Find MTU button: finds the largest packet that gets through Dispatcharr's connection (through the VPN, if it uses one) with "don't fragment" pings, and compares it with the connection's MTU. If big packets are being dropped, it suggests an MTU a little below the limit (20 bytes, rounded down), such as WIREGUARD_MTU=1360 for Gluetun when 1380 gets through. Status shows the last result. No new permissions.
 
