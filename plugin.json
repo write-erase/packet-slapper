@@ -483,7 +483,7 @@
           "label": "D (alert on F only)"
         }
       ],
-      "help_text": "The grade is how much ping rises while the line is busy, the usual cause of buffering on fast connections: A+ under 5 ms, A under 30, B under 60, C under 200, D under 400, F above.",
+      "help_text": "The grade is how much ping rises while the line is busy, the usual cause of buffering on fast connections: A+ up to 5 ms, A up to 30, B up to 60, C up to 200, D up to 400, F above that.",
       "section": "sec_alerts"
     },
     {
@@ -522,7 +522,7 @@
       "type": "string",
       "default": "",
       "placeholder": "Auto-select",
-      "help_text": "Pins tests to one Ookla server so results are comparable from run to run. Click 'Find servers' and this becomes a list of nearby servers to pick from. Leave blank to let Ookla pick a server each time.",
+      "help_text": "Pins tests to one Ookla server so results are comparable from run to run. Click Find in the 'Find servers' box, and this becomes a list of nearby servers to pick from. Leave blank to let Ookla pick a server each time.",
       "section": "sec_speedtest"
     },
     {
@@ -569,7 +569,7 @@
     {
       "id": "scheduler_status",
       "label": "Status",
-      "description": "Shows the schedule, when the next test is due, how the last test went, and any active alerts.",
+      "description": "Shows the schedule, when the next test is due, how the last test went, your usual numbers, recent buffering, the last MTU check, any pending recheck and any active alerts.",
       "button_label": "Status",
       "button_variant": "filled",
       "button_color": "blue"
@@ -577,7 +577,7 @@
     {
       "id": "check_streams",
       "label": "Check active streams",
-      "description": "Shows whether anyone is watching live TV, VOD or catch-up right now: what the scheduler checks before skipping a test. Details go to the log. Doesn't run a speedtest.",
+      "description": "Shows whether anyone is watching live TV, VOD or catch-up, and whether a DVR recording is running or about to start. The scheduler checks the same things before skipping a test. Details go to the log. Does not run a speedtest.",
       "button_label": "Check",
       "button_variant": "filled",
       "button_color": "blue"
@@ -585,7 +585,7 @@
     {
       "id": "find_servers",
       "label": "Find servers",
-      "description": "Finds the Ookla servers nearest to Dispatcharr's connection and offers them as a list under 'Speedtest server' (the page reloads its settings to show it). The nearest three show here; the full list goes to Discord (if set up) and the log. Doesn't run a speedtest.",
+      "description": "Finds the Ookla servers nearest to Dispatcharr's connection and offers them as a list under 'Speedtest server' (the page reloads its settings to show it). The nearest three show here; the full list goes to Discord (if set up) and the log. Does not run a speedtest.",
       "button_label": "  Find  ",
       "button_variant": "filled",
       "button_color": "blue"
