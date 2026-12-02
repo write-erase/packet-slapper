@@ -666,7 +666,7 @@ def _server_field(field, servers, saved):
         "placeholder": auto_label,
         "options": options,
         "help_text": "Pins tests to one Ookla server so results are comparable from run to run. "
-                     "These are the servers the last 'Find servers' found; click it again after "
+                     "These are the servers found by the last 'Find servers'; run it again after "
                      "changing VPN location. Automatic lets Ookla pick each time.",
     })
     return out

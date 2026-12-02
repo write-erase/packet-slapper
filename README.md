@@ -1,55 +1,249 @@
-# packet-slapper
-Packet Slapper runs an official Ookla speedtest directly from inside Dispatcharr, so it measures whatever network path Dispatcharr itself uses, VPN included, without needing a separate container or docker socket.
+<p align="center">
+  <img src="logo.png" alt="Packet Slapper logo" width="128">
+</p>
 
-## Which version to use
+<h1 align="center">Packet Slapper</h1>
 
-| Your Dispatcharr | Packet Slapper |
+<p align="center">
+  Speedtests for <a href="https://github.com/Dispatcharr/Dispatcharr">Dispatcharr</a>, run from inside Dispatcharr itself.
+</p>
+
+Packet Slapper runs the official Ookla Speedtest CLI from inside Dispatcharr, so it measures the same network path that Dispatcharr uses, including any VPN. It needs no separate container and no access to the Docker socket.
+
+## Highlights
+
+- **Testing on demand or on a schedule.** Run a test whenever you like, or schedule tests every few minutes or hours, or at set times. By default, scheduled tests are skipped while someone is watching or a recording is running.
+- **More than download and upload.** Each result also includes ping, jitter, packet loss, loaded ping, a bufferbloat grade from A+ to F, the server used and the exit IP.
+- **Results in context.** Each result is compared with your usual numbers and your internet plan, and shows Dispatcharr's own traffic and any recent buffering.
+- **Reliable alerts.** Alerts cover the VPN, speed, connection quality and buffering. By default, a scheduled test that trips an alert is repeated 5 minutes later, and the alert is sent only if the second test confirms it.
+- **Diagnostic tools.** **Find MTU** detects an MTU that is set too high, and **Find servers** lets you pin tests to a nearby server.
+- **Optional integrations.** Results can be posted to Discord and published as Prometheus metrics through the Dispatcharr Exporter.
+
+## Contents
+
+- [Installation](#installation)
+- [Getting started](#getting-started)
+- [Running tests](#running-tests)
+- [Results](#results)
+- [Alerts](#alerts)
+- [Tools](#tools)
+- [Settings](#settings)
+- [The Speedtest CLI and privacy](#the-speedtest-cli-and-privacy)
+- [Prometheus](#prometheus)
+- [Updating from 1.x](#updating-from-1x)
+- [Development](#development)
+
+## Installation
+
+Install Packet Slapper from Dispatcharr's plugin catalog: go to **Plugins → Find Plugins**, search for "Packet Slapper" and click **Install**.
+
+Alternatively, download `packet-slapper.zip` from the [latest release](https://github.com/write-erase/packet-slapper/releases/latest) and import it on Dispatcharr's **Plugins** page.
+
+| Dispatcharr version | Packet Slapper version |
 | --- | --- |
 | 0.34.0 or newer | 2.x |
-| older than 0.34.0 | 1.3.0, the last version for older Dispatcharr |
+| Older than 0.34.0 | 1.3.0, the final release for older versions of Dispatcharr |
 
-2.x uses the plugin features Dispatcharr added in 0.34: the scheduler runs as a Dispatcharr-managed background service, **Run speedtest now** shows live progress and keeps a run history, settings are grouped into sections, and the plugin's files live in Dispatcharr's own data folder for plugins. The plugin hub lists which Dispatcharr versions each release supports. 1.3.0 is the final release for Dispatcharr older than 0.34: it stays installable but won't get further updates.
+### Requirements
 
-After updating from 1.x, restart Dispatcharr once, so no 1.x scheduler is left running in the background.
+- Dispatcharr must run on Linux. The Speedtest CLI is available for x86_64 (amd64), ARM64, 32-bit ARM and 32-bit x86.
+- Dispatcharr must be able to reach `install.speedtest.net`, where Packet Slapper downloads the Speedtest CLI.
+- **Find MTU** sends pings from inside the container. Docker allows this by default.
 
-When you first enable 2.x (or update to it from 1.x), Dispatcharr asks you to approve what the plugin needs:
+### Permissions
 
-- **Run a persistent background service:** the scheduler.
-- **Run background tasks:** Run speedtest now runs on Dispatcharr's task queue.
-- **Run host processes:** the Ookla Speedtest CLI.
-- **Access external network services:** downloading the CLI from install.speedtest.net, the speedtest itself, and Discord posts.
-- **Use live proxy internals:** reading Dispatcharr's live, catch-up and VOD viewer counts in Redis, so scheduled tests can skip while someone is watching. Packet Slapper only reads these; it never changes them.
+When you enable Packet Slapper, or update to a version that needs a new permission, Dispatcharr asks you to approve the following:
 
-Run it on demand or on a schedule. Click **Run speedtest now** for a one-off test: Dispatcharr shows its progress, and about 30 seconds later the result pops up (yellow if an alert tripped, red if the test failed). It also goes to Discord, the log, Status and the plugin's run history, where each result can be downloaded as JSON. Or turn on the scheduler, either every N minutes or hours, or **At set times** such as `03:00, 15:00`. Scheduled tests show up in the same run history, marked as scheduled. They skip themselves automatically if anyone's watching live TV, VOD, or catch-up, or while a DVR recording is running or about to start (within 3 minutes), since a speedtest eats real bandwidth.
+| Permission | What Packet Slapper uses it for |
+| --- | --- |
+| Run a persistent background service | The scheduler |
+| Run background tasks | Running tests and **Find MTU** on Dispatcharr's task queue |
+| Run host processes | Running the Speedtest CLI |
+| Access external network services | Downloading the Speedtest CLI, running speedtests, posting to Discord and sending **Find MTU**'s pings to 1.1.1.1 or 8.8.8.8 |
+| Use live proxy internals | Checking whether anyone is watching, so scheduled tests can be skipped, and reading Dispatcharr's stream counters to report its own traffic during a test |
 
-Results show right in Dispatcharr, no external service required. You get download, upload, latency, jitter, loaded latency (ping while the line is busy, which shows bufferbloat) with a bufferbloat grade from A+ to F, packet loss, which server it hit, a link to the result on speedtest.net, and the exit IP the test went out through, so you can see at a glance whether the VPN was in use. If the exit IP changes from one test to the next (usually because the VPN switched servers), the result says so, which often explains a sudden change in the numbers. Add a Discord webhook if you want, and every result also posts there, either as a plain text message or a colored embed card. The exit IP is left out of Discord posts unless you turn on **Include exit IP in Discord posts**.
+Packet Slapper only reads Dispatcharr's live proxy data; it never changes it.
 
-A few extras, too. You can pin tests to one Ookla server so results stay comparable over time: click **Find servers**, and **Speedtest server** becomes a list of the nearest servers to pick from (click it again after changing VPN location), pick your display timezone from a dropdown, and use Check active streams or Status any time to see what the plugin is doing right now and when the next run is due. Run speedtest now always runs, but if someone was watching at the time, the result says so.
+## Getting started
 
-**Find MTU** checks that big packets get through. It sends "don't fragment" pings of different sizes to 1.1.1.1 (or 8.8.8.8) from inside Dispatcharr, through the VPN if it uses one, and finds the largest that gets an answer. If that's smaller than the connection's MTU, big packets are silently dropped, a common cause of stalls that a speedtest doesn't show, and it suggests a value to set (for Gluetun with WireGuard, `WIREGUARD_MTU`): 20 bytes below the limit, rounded down, in case the path shifts when the VPN picks another server. 1380 measured means set 1360. It takes 10 to 30 seconds, and Status shows the last result. It needs ping, which Docker allows by default.
+1. **Run your first test.** On the **Plugins** page, open Packet Slapper and click **Run** in the **Run speedtest now** box. The result appears after about 30 seconds.
+2. **Schedule regular tests.** Under **Schedule**, set **Scheduler** to an interval such as **Every hour**. To test at specific times instead, choose **At set times** and enter them in **Run at**, for example `03:00, 15:00`. Save your settings.
+3. **Optionally, connect Discord.** Under **Discord**, enter a webhook URL, save, and then click **Test** in the **Send test message** box to confirm that it works.
+4. **Optionally, enter your plan and alert limits.** Under **Alerts**, enter the speeds your internet plan promises and any alert limits you want.
 
-The Ookla Speedtest CLI is downloaded from install.speedtest.net in the background shortly after Dispatcharr starts, so Dispatcharr needs to be able to reach that host. The plugin checks for a newer CLI at most once a day and test-starts it before switching over. Turn off **Keep the Speedtest CLI up to date** to stay on the version you have. The CLI is kept in the data folder Dispatcharr gives the plugin (normally `/data/plugins/_data/packet-slapper`), so it survives plugin updates, and when you uninstall, Dispatcharr asks whether to keep or delete it. Updating from 1.x copies the CLI over from 1.x's hidden `/data/plugins/.packet_slapper` folder, so nothing is downloaded again. 2.x doesn't use that old folder; you can delete it once you're on 2.x for good. The plugin accepts Ookla's license and GDPR terms on your behalf when it runs the CLI, so Ookla's terms and privacy policy apply to every test, and results are sent to Ookla as with any speedtest.
+## Running tests
 
-Packet Slapper can also tell you when something's wrong. Every test reports whether it went through a VPN tunnel (like Gluetun's `tun0` or `wg0`). With **Alert: VPN check** on **Auto** (the default), once your tests have used a VPN, a test that doesn't gets a "VPN off" alert. There's nothing to set up. This works when Dispatcharr runs on a VPN container's network (like Gluetun with `network_mode: service:gluetun`) or uses host networking on a machine running the VPN. A VPN on your router can't be seen from inside Dispatcharr, so with a router VPN, or no VPN at all, this check simply never alerts. If you stop using a VPN on purpose, set the check to **Off**; that also makes Auto forget, so switching back to Auto later starts fresh. You can also set limits for download, upload, packet loss and loaded ping. Alerts show in the popup and in Status, and are highlighted in Discord. Set **Discord posts** to **Only alerts and recoveries** to hear from the plugin only when an alert starts, changes or clears.
+**Run speedtest now** runs a test immediately. Dispatcharr shows its progress, and the result appears when the test finishes: in yellow if an alert was tripped, or in red if the test failed. A manual test always runs, even if someone is watching; in that case, the result mentions it.
 
-**Compared with usual.** Packet Slapper keeps your last 100 results in its data folder. Once there are 5 good tests from the last 7 days, every result is compared with your usual numbers (the median of those tests), so you can see "Upload 18 Mbps, 43% of usual" or "Ping 259 ms (usual 13)" instead of working it out yourself. It shows in the popup when something is off, in Discord as "Compared with usual", in the log, and in **Status**. Turn on **Alert: far off your usual numbers** to be alerted when download or upload falls under 60% of usual, ping more than doubles (and is 30 ms above usual), or packet loss is 2 points above usual. Unlike fixed limits, this needs no numbers from you, and it catches a far-away or busy VPN server.
+The **Scheduler** setting runs tests at a fixed interval, from every 5 minutes to every 24 hours, or at set times. Set times are entered in 24-hour format, separated by commas, and use the timezone selected in **Timezone**.
 
-**Compared with your plan.** Enter the speeds your plan promises in **Internet download speed** and **Internet upload speed** (both optional, in Mbps), and each result shows its share, such as "⬆ 18 Mbps (51% of plan)", in Discord, the popup and the log, with your usual numbers as a share of plan in **Status**. Unlike your usual numbers, your plan doesn't drift, so a slow line that stays slow for days keeps showing. Through a VPN, 85 to 95% of plan is normal.
+Because a speedtest uses real bandwidth, scheduled tests are skipped while anyone is watching live TV, VOD or catch-up, and while a DVR recording is running or due to start within 3 minutes. A skipped test is retried every 30 minutes, or at the next scheduled time if that comes sooner. To test regardless, turn off **Skip scheduled tests while someone is watching**.
 
-**Dispatcharr's own traffic.** When Dispatcharr is busy during a test (a **Run speedtest now** while someone watches, or scheduled tests with skipping turned off), the result says how much it moved meanwhile, such as "⬇ 8.1 Mbps from providers · ⬆ 12.4 Mbps to remote viewers". Channels being watched download from your provider and compete with the test's download; viewers outside your home use your upload. Viewers on your own network (private addresses) don't use your internet connection, so they aren't counted. That way a low result can be told apart from a slow line. It's read from Dispatcharr's own stream counters, and viewers who leave during the test aren't counted.
+Every test, manual or scheduled, is saved in the plugin's run history, where each result can be downloaded as JSON. Results are also written to the log and posted to Discord according to your Discord settings, and **Status** shows the latest one.
 
-**Recheck before alerting** (on by default): when a scheduled test trips a new alert, Packet Slapper tests again 5 minutes later and alerts only if that test trips it too, so a short blip (someone else uploading for a minute) doesn't page you. The Discord post says whether the second test confirmed it. A VPN alert or a failed test is reported at once, and **Run speedtest now** always reports at once.
+## Results
 
-**Why is it buffering?** Dispatcharr logs every time a channel buffers. Packet Slapper reads that log, so **Status** and each result show the buffering in the last hour (for example "Buffering 3× in the last hour (ESPN 2, CNN 1)") next to the speed numbers. That shows whether buffering lines up with a slow or bloated connection, or whether the connection looks fine and the provider is the more likely cause. Set **Alert: buffering per hour** to get a Discord post, with the latest speedtest, when buffering keeps happening (at most once an hour). Dispatcharr keeps a limited number of recent events (its max system events setting), so on a busy server the count covers what it still has.
+Each result includes:
 
-The bufferbloat grade measures how much ping rises while the line is busy, using the worse of download and upload: A+ up to 5 ms, A up to 30, B up to 60, C up to 200, D up to 400, F above that. A poor grade on a fast connection is a common cause of IPTV buffering, and Smart Queue or SQM on the router usually fixes it. **Alert: bufferbloat grade worse than** alerts on a grade below the one you pick.
+- the download and upload speeds;
+- ping, jitter and packet loss;
+- loaded ping, which is the ping measured while the connection is busy downloading and uploading, with a bufferbloat grade;
+- the Ookla server used and a link to the result on speedtest.net;
+- the exit IP that the test used, so you can see whether the traffic went through the VPN.
 
-If you scrape Dispatcharr with Prometheus, Packet Slapper can hand each result to the [Dispatcharr Exporter](https://github.com/swvn-dispatch/dispatcharr-exporter) plugin, which serves it as `dispatcharr_speedtest_*` metrics. It takes two switches:
+If the exit IP has changed since the previous test, usually because the VPN connected to a different server, the result points this out. A new VPN server often explains a sudden change in the numbers.
+
+### Bufferbloat grade
+
+The bufferbloat grade measures how much the ping rises while the connection is busy. It uses whichever is worse: the rise while downloading or the rise while uploading.
+
+| Grade | A+ | A | B | C | D | F |
+| --- | --- | --- | --- | --- | --- | --- |
+| Rise in ping | Up to 5 ms | Up to 30 ms | Up to 60 ms | Up to 200 ms | Up to 400 ms | Over 400 ms |
+
+A poor grade on an otherwise fast connection is a common cause of IPTV buffering. Enabling Smart Queue or SQM on your router usually fixes it.
+
+### Comparison with your usual numbers
+
+Packet Slapper keeps your most recent 100 results in its data folder. Once it has at least 5 successful tests from the last 7 days, it compares every new result with your usual numbers, which are the medians of those tests. When a new result is well outside that range, it says so, for example "⬆ 43% of usual" or "Ping 259 ms (usual 13)".
+
+Your usual numbers appear in Discord, in the log and in **Status**. The popup mentions them only when something is unusual.
+
+### Comparison with your internet plan
+
+If you enter the speeds your plan promises in **Internet download speed** and **Internet upload speed**, in Mbps, each result shows its speeds as a share of your plan, for example "51% of plan". Unlike your usual numbers, your plan does not change over time, so a connection that stays slow for days continues to show as slow. Through a VPN, 85 to 95% of your plan is typical.
+
+### Dispatcharr's own traffic
+
+If Dispatcharr is streaming while a test runs, the result shows how much data it was moving at the same time, for example "⬇ 8.1 Mbps from providers · ⬆ 12.4 Mbps to remote viewers". Channels being watched are downloaded from your providers and compete with the test's download, while viewers outside your home use your upload. Viewers on your local network do not use your internet connection, so they are not counted. This helps you tell a busy connection apart from a slow one.
+
+### Recent buffering
+
+Dispatcharr records an event each time a channel buffers. **Status** and each result show how often this happened in the last hour, for example "Buffering 3× in the last hour (ESPN 2, CNN 1)". If buffering coincides with a slow or bloated connection, the connection is the likely cause. If the connection looks fine, the provider is the more likely cause.
+
+Dispatcharr keeps only a limited number of recent events, set by its maximum system events setting. On a busy server, the count therefore covers only the events that are still stored.
+
+## Alerts
+
+Alerts appear in the popup and in **Status**, and are highlighted in Discord. The buffering alert is the exception: it is a separate Discord post. To receive Discord posts only when an alert starts, changes or clears, set **Discord posts** to **Only alerts and recoveries**.
+
+Each alert has its own setting under **Alerts**. See [Settings](#settings) for the defaults.
+
+| Alert | Triggered when |
+| --- | --- |
+| VPN check | A test did not go through a VPN tunnel. See below. |
+| Download or upload below a limit | The speed is below your limit, in Mbps. |
+| Packet loss above a limit | Packet loss is above your limit, in percent. |
+| Loaded ping above a limit | The ping while downloading is above your limit, in milliseconds. |
+| Bufferbloat grade | The grade is worse than the one you choose. |
+| Far off your usual numbers | Download or upload is below 60% of your usual speed, ping is more than double your usual ping and more than 30 ms above it, or packet loss is at least 2 percentage points above your usual loss. |
+| Buffering | Channels have buffered at least as many times as you set within the last hour. Packet Slapper then posts to Discord with the latest speedtest result, at most once an hour. |
+
+### VPN check
+
+Each test reports whether it went through a VPN tunnel, such as Gluetun's `tun0` or `wg0`. This works when Dispatcharr uses a VPN container's network, for example Gluetun with `network_mode: service:gluetun`, or uses host networking on a machine that runs the VPN. A VPN configured on your router cannot be detected from inside Dispatcharr.
+
+- **Auto** (the default): once any test has gone through a VPN, a later test that does not use one raises a "VPN off" alert. With a router VPN or no VPN, this never alerts.
+- **Always expect a VPN**: every test that does not go through a VPN raises the alert.
+- **Off**: the check is disabled. Switching to **Off** also clears what **Auto** has learned, so switching back to **Auto** starts fresh.
+
+### Recheck before alerting
+
+This setting is on by default. When a scheduled test trips a new alert, Packet Slapper runs a second test 5 minutes later and sends the alert only if the second test trips it too. This prevents a brief slowdown from triggering an alert. The Discord post states whether the second test confirmed the problem.
+
+VPN alerts and failed tests are always reported immediately, as are the results of **Run speedtest now**.
+
+## Tools
+
+Packet Slapper's actions are listed on its plugin page, each in its own box with a button.
+
+| Action | Button | What it does |
+| --- | --- | --- |
+| **Run speedtest now** | **Run** | Runs a test and shows its progress. |
+| **Send test message** | **Test** | Posts a test message to your Discord webhook without running a test. |
+| **Status** | **Status** | Shows the schedule, the next test, the last result, your usual numbers, the last MTU check, recent buffering, any pending recheck and any active alerts. |
+| **Check active streams** | **Check** | Shows whether anyone is watching or a DVR recording is running or about to start. These are the checks the scheduler makes before skipping a test. |
+| **Find servers** | **Find** | Lists the Ookla servers nearest to Dispatcharr's connection, so you can choose one to use for every test. |
+| **Find MTU** | **Find** | Checks whether large packets can pass through the connection, and recommends an MTU if they cannot. |
+
+### Find servers
+
+Testing against the same server every time keeps results comparable. Click **Find** in the **Find servers** box. The **Speedtest server ID** text box is then replaced by a list called **Speedtest server**, with the nearest servers and an **Automatic** option that lets Ookla choose. Run **Find servers** again after changing your VPN location, because the nearest servers change with it.
+
+### Find MTU
+
+If the MTU is set higher than the network path can carry, large packets are silently dropped. This is a common cause of stalling streams that a speedtest does not reveal.
+
+**Find MTU** sends pings of different sizes, marked "don't fragment", to 1.1.1.1 (or to 8.8.8.8 if 1.1.1.1 does not respond). It sends them from inside Dispatcharr, through the VPN if one is used, and finds the largest ping that receives a reply.
+
+- If that size matches the connection's MTU, no change is needed.
+- If it is smaller, Packet Slapper recommends an MTU 20 bytes below it, rounded down to a multiple of 10, but not below 1280 when 1280 gets through. The margin allows for small changes in the path, for example when the VPN connects to a different server. If 1380 bytes get through, for example, it recommends 1360. For Gluetun with WireGuard, set this value as `WIREGUARD_MTU`.
+
+To run the check, click **Find** in the **Find MTU** box. It takes 10 to 30 seconds, and **Status** shows the most recent result.
+
+## Settings
+
+### Schedule
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| Scheduler | Off | An interval from every 5 minutes to every 24 hours, or **At set times**. |
+| Run at | Empty | The times for **At set times**, for example `03:00, 15:00`. |
+| Skip scheduled tests while someone is watching | On | Scheduled tests are also skipped during DVR recordings, and retried every 30 minutes. |
+| Timezone | UTC | Used for **Run at** and for all times that Packet Slapper displays. |
+
+### Discord
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| Discord webhook URL | Empty | Leave empty to turn off Discord posts. |
+| Discord message style | Embed | A colored embed card or plain text. |
+| Discord posts | Every result | Every result with alerts highlighted, or only alerts and recoveries. |
+| Include exit IP in Discord posts | Off | The exit IP is always shown in Dispatcharr. |
+
+### Alerts
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| Alert: VPN check | Auto | **Auto**, **Always expect a VPN** or **Off**. |
+| Internet download speed and Internet upload speed | Empty | Your plan's speeds in Mbps, used to show each result as a share of your plan. |
+| Alert: download below and Alert: upload below (Mbps) | Empty | No alert when empty or 0. |
+| Alert: packet loss above (%) | Empty | No alert when empty or 0. |
+| Alert: loaded ping above (ms) | Empty | Uses the ping while downloading. No alert when empty or 0. |
+| Alert: bufferbloat grade worse than | Off | Choose A, B, C or D. |
+| Alert: far off your usual numbers | Off | |
+| Alert: buffering per hour | Empty | No alert when empty or 0. |
+| Recheck before alerting | On | Applies to scheduled tests only. |
+
+### Speedtest server and CLI
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| Speedtest server ID | Empty | When empty, Ookla chooses the server. After you use **Find servers**, this becomes a list called **Speedtest server**. |
+| Keep the Speedtest CLI up to date | On | |
+
+### Prometheus
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| Publish results for Prometheus | Off | See [Prometheus](#prometheus). |
+
+## The Speedtest CLI and privacy
+
+If the Speedtest CLI is not installed yet, Packet Slapper downloads it from `install.speedtest.net` in the background shortly after Dispatcharr starts. It checks for a newer version at most once a day and test-runs each new version before switching to it. To stay on your current version, turn off **Keep the Speedtest CLI up to date**.
+
+The Speedtest CLI, your recent results and the last exit IP are stored in the data folder that Dispatcharr provides for the plugin, normally `/data/plugins/_data/packet-slapper`, so they are kept when the plugin is updated. When you uninstall the plugin, Dispatcharr asks whether to keep or delete this folder.
+
+Packet Slapper accepts Ookla's license and GDPR terms on your behalf when it runs the Speedtest CLI. Ookla's terms and privacy policy therefore apply to every test, and results are sent to Ookla as they are for any speedtest.
+
+## Prometheus
+
+If you monitor Dispatcharr with Prometheus, Packet Slapper can pass each result to the [Dispatcharr Exporter](https://github.com/swvn-dispatch/dispatcharr-exporter) plugin, which publishes it as `dispatcharr_speedtest_*` metrics. Two settings are needed:
 
 1. In Packet Slapper, turn on **Publish results for Prometheus**.
-2. In the Dispatcharr Exporter, turn on its Packet Slapper integration (**[Integration: Packet Slapper] Include Statistics**). This needs Dispatcharr Exporter 3.2.0 or later; the loaded latency and skip metrics need 3.3.0 or later.
+2. In the Dispatcharr Exporter, turn on the Packet Slapper integration, **[Integration: Packet Slapper] Include Statistics**. This requires Dispatcharr Exporter 3.2.0 or later. The loaded latency and skip metrics require version 3.3.0 or later.
 
-Packet Slapper saves the latest result in Redis under `packet_slapper:prometheus:latest`:
+Packet Slapper stores the latest result in Redis under the key `packet_slapper:prometheus:latest`:
 
 ```json
 {
@@ -60,7 +254,17 @@ Packet Slapper saves the latest result in Redis under `packet_slapper:prometheus
 }
 ```
 
-A failed test only updates the two `last_attempt_*` fields, so the last good numbers stay put and you can alert on `last_attempt_success == 0` or on `last_success_timestamp_seconds` getting old. `packet_loss` is `null` when the Ookla server doesn't report it, and the exporter leaves that metric out. Runs skipped because someone is watching don't count as attempts, so `last_success_timestamp_seconds` can age during long viewing sessions. Each skip sets `last_skip_timestamp_seconds`, so a staleness alert can stay quiet while recent skips explain the gap. Dispatcharr Exporter 3.3.0 and later serve it as `dispatcharr_speedtest_last_skip_timestamp_seconds`, and loaded latency as `dispatcharr_speedtest_download_latency_ms` and `dispatcharr_speedtest_upload_latency_ms`.
+- A failed test updates only the two `last_attempt_*` fields, so the last good numbers are kept. You can alert on `last_attempt_success == 0`, or when `last_success_timestamp_seconds` becomes too old.
+- `packet_loss` is `null` when the Ookla server does not report it, and the exporter then omits that metric.
+- Tests skipped because someone is watching do not count as attempts, so `last_success_timestamp_seconds` can become old during long viewing sessions. Each skip sets `last_skip_timestamp_seconds`, which lets a staleness alert stay quiet while recent skips explain the gap.
+- Dispatcharr Exporter 3.3.0 and later publish the skip time as `dispatcharr_speedtest_last_skip_timestamp_seconds`, and loaded latency as `dispatcharr_speedtest_download_latency_ms` and `dispatcharr_speedtest_upload_latency_ms`.
+- The exit IP, your usual numbers, your plan, Dispatcharr's own traffic and recent buffering are never included.
+
+## Updating from 1.x
+
+- **Restart Dispatcharr once after updating.** This ensures that no 1.x scheduler is left running in the background.
+- **The Speedtest CLI is carried over.** Packet Slapper copies it from the hidden `/data/plugins/.packet_slapper` folder used by 1.x, so it is not downloaded again. Version 2.x does not use that folder, and you can delete it once you no longer need 1.x.
+- **Version 1.3.0 remains available** for Dispatcharr versions older than 0.34.0, but it will not receive further updates.
 
 ## Development
 
@@ -70,4 +274,10 @@ ruff check --select F,E9,B plugin.py tests
 pytest -q tests
 ```
 
-The tests use an in-memory stand-in for Redis and a fake speedtest, so they need neither Dispatcharr nor network access. GitHub Actions runs them on every push and pull request.
+The tests use an in-memory replacement for Redis and a simulated speedtest, so they need neither Dispatcharr nor network access. GitHub Actions runs them on every push and pull request.
+
+Bug reports and ideas are welcome in the [issue tracker](https://github.com/write-erase/packet-slapper/issues).
+
+## License
+
+Packet Slapper is released under the [MIT License](LICENSE).
