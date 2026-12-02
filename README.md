@@ -183,7 +183,7 @@ To run the check, click **Find** in the **Find MTU** box. It takes 10 to 30 seco
 
 ## Settings
 
-### Schedule
+### Schedule settings
 
 | Setting | Default | Notes |
 | --- | --- | --- |
@@ -192,7 +192,7 @@ To run the check, click **Find** in the **Find MTU** box. It takes 10 to 30 seco
 | Skip scheduled tests while someone is watching | On | Scheduled tests are also skipped during DVR recordings, and retried every 30 minutes. |
 | Timezone | UTC | Used for **Run at** and for all times that Packet Slapper displays. |
 
-### Discord
+### Discord settings
 
 | Setting | Default | Notes |
 | --- | --- | --- |
@@ -201,7 +201,7 @@ To run the check, click **Find** in the **Find MTU** box. It takes 10 to 30 seco
 | Discord posts | Every result | Every result with alerts highlighted, or only alerts and recoveries. |
 | Include exit IP in Discord posts | Off | The exit IP is always shown in Dispatcharr. |
 
-### Alerts
+### Alerts settings
 
 | Setting | Default | Notes |
 | --- | --- | --- |
@@ -215,14 +215,14 @@ To run the check, click **Find** in the **Find MTU** box. It takes 10 to 30 seco
 | Alert: buffering per hour | Empty | No alert when empty or 0. |
 | Recheck before alerting | On | Applies to scheduled tests only. |
 
-### Speedtest server and CLI
+### Speedtest server and CLI settings
 
 | Setting | Default | Notes |
 | --- | --- | --- |
 | Speedtest server ID | Empty | When empty, Ookla chooses the server. After you use **Find servers**, this becomes a list called **Speedtest server**. |
 | Keep the Speedtest CLI up to date | On | |
 
-### Prometheus
+### Prometheus settings
 
 | Setting | Default | Notes |
 | --- | --- | --- |
