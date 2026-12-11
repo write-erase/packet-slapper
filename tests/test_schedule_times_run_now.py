@@ -164,10 +164,10 @@ def test_run_now_reports_progress_and_returns_the_result(env):
     progress = Progress()
     out = e.ps.Plugin().run("run_now", {}, dict(e.ctx, report_progress=progress))
     assert out["status"] == "ok" and out["outcome"] == "ok"
-    assert out["message"].startswith("\u2b07 912.4 Mbps")
+    assert out["message"].startswith("\u2193 912.4 Mbps")
     assert out["result"]["download_mbps"] == 912.4
     assert [p for p, _ in progress.calls] == [5, 15, 90, 100]
-    assert "(manual) \u2705 \u2b07 912.4" in e.status(e.ps.Plugin())
+    assert "(manual) \u2705 \u2193 912.4" in e.status(e.ps.Plugin())
     assert len(e.runs) == 1
 
 
@@ -182,7 +182,7 @@ def test_run_now_alerts_are_partial(env):
     e.settings["alert_min_download_mbps"] = 1000
     out = e.ps.Plugin().run("run_now", {}, e.ctx)
     assert out["status"] == "partial" and out["outcome"] == "ok"
-    assert out["alerts"] == ["\u2b07<1000"]
+    assert out["alerts"] == ["\u2193<1000"]
     assert "\u26a0" in out["message"]
 
 

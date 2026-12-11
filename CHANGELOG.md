@@ -2,6 +2,7 @@
 
 ## 2.5.0
 
+- Plain arrows (↓ ↑) everywhere: Status, the popup, the log and alerts now use the same arrows as the Discord posts, instead of emoji arrows that some systems draw as colored icons.
 - A new look for Discord posts: they appear as Packet Slapper with its logo, and the result card uses a matching set of line symbols instead of emoji (↓ Download, ↑ Upload, ◷ Ping and so on). The bufferbloat grade gets a colored dot (green for A+ to B, yellow for C, red for D and F), and with your plan speeds filled in, each speed gets a bar showing its share of your plan. The footer shows the Packet Slapper version and the server, and Discord shows the test time in each reader's own timezone.
 - Tidier action buttons in Dispatcharr: colored by what they do (green to run a test, blue to show information, purple for the diagnostic tools, gray for the Discord test), the same width, and in that order, with shorter descriptions. Status's button is now Show, and Send test message's is now Send.
 - New weekly summary in Discord (off by default; turn on Weekly summary under Discord): every Monday at 09:00 in your timezone, the past week's average, lowest and highest download, upload and ping, packet loss, tests run, skipped and failed, alerts, the change from the week before, and when your connection is slowest.

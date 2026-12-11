@@ -59,14 +59,14 @@ def test_normal_result_says_normal(ps):
     out, posts = ps.test()
     assert out["result"]["usual"]["upload"] == 41.8
     assert "vs_usual" not in out["result"] and "Unusual" not in out["message"]
-    assert field(posts[0], "Compared with usual") == "Normal · usual ⬇ 912 · ⬆ 42 Mbps · ping 9 ms"
+    assert field(posts[0], "Compared with usual") == "Normal · usual ↓ 912 · ↑ 42 Mbps · ping 9 ms"
 
 
 def test_slow_upload_is_compared_with_usual(ps):
     ps.normal_week()
     out, posts = ps.test(SLOW_UPLOAD)
-    assert "Unusual: ⬆ 43% of usual" in out["message"]
-    assert field(posts[0], "Compared with usual") == "⚠ ⬆ 43% of usual\nUsual ⬇ 912 · ⬆ 42 Mbps · ping 9 ms"
+    assert "Unusual: ↑ 43% of usual" in out["message"]
+    assert field(posts[0], "Compared with usual") == "⚠ ↑ 43% of usual\nUsual ↓ 912 · ↑ 42 Mbps · ping 9 ms"
     assert out["alerts"] == []  # off unless the alert setting is on
 
 
@@ -95,7 +95,7 @@ def test_failed_tests_count_in_status_but_not_in_usual(ps, monkeypatch):
         raise RuntimeError("timed out")
     monkeypatch.setattr(ps.ps, "_run_speedtest", boom)
     ps.ps._do_one_run(ps.settings, ps.logger, manual=True)
-    assert "Usual ⬇ 912 · ⬆ 42 Mbps · ping 9 ms (5 tests in 7 days, 1 failed)" in ps.status(ps.ps.Plugin())
+    assert "Usual ↓ 912 · ↑ 42 Mbps · ping 9 ms (5 tests in 7 days, 1 failed)" in ps.status(ps.ps.Plugin())
 
 
 def test_history_survives_a_restart_and_is_capped(ps, monkeypatch):
@@ -133,13 +133,13 @@ def test_usual_stays_out_of_prometheus(ps):
 def test_plain_discord_shows_usual(ps):
     ps.normal_week()
     _, posts = ps.test(SLOW_UPLOAD, discord_style="plain")
-    assert "> Compared with usual: ⚠ ⬆ 43% of usual · Usual ⬇ 912 · ⬆ 42 Mbps · ping 9 ms" in posts[0]
+    assert "> Compared with usual: ⚠ ↑ 43% of usual · Usual ↓ 912 · ↑ 42 Mbps · ping 9 ms" in posts[0]
 
 
 def test_alert_far_off_usual(ps):
     ps.normal_week()
     out, posts = ps.test(SLOW_UPLOAD, alert_vs_usual=True)
-    assert out["alerts"] == ["⬆ 43% of usual"]
+    assert out["alerts"] == ["↑ 43% of usual"]
     assert "Upload 18 Mbps is 43% of your usual 42 Mbps." in embed(posts[0])["description"]
 
 
@@ -148,7 +148,7 @@ def test_alert_far_off_usual(ps):
 def test_scheduled_alert_waits_for_a_recheck(ps):
     out, posts = ps.test(SLOW_UPLOAD, manual=False, alert_min_upload_mbps=30)
     assert out["alerts"] == []
-    assert "Rechecking in 5 min: ⬆<30" in out["message"]
+    assert "Rechecking in 5 min: ↑<30" in out["message"]
     assert "testing again in 5 minutes" in embed(posts[0])["description"]
     assert embed(posts[0])["title"] == "Speedtest result"  # not an alert yet
     pending = json.loads(ps.redis.get(ps.ps._RECHECK_KEY))
@@ -159,7 +159,7 @@ def test_scheduled_alert_waits_for_a_recheck(ps):
 def test_recheck_confirms_the_alert(ps):
     ps.test(SLOW_UPLOAD, manual=False, alert_min_upload_mbps=30)
     out, posts = ps.test(SLOW_UPLOAD, manual=False)
-    assert out["alerts"] == ["⬆<30"]
+    assert out["alerts"] == ["↑<30"]
     e = embed(posts[0])
     assert e["title"] == "⚠ Speedtest result"
     assert "Confirmed by a second test 5 minutes after the first" in e["description"]
@@ -170,7 +170,7 @@ def test_recheck_that_looks_fine_does_not_alert(ps):
     ps.test(SLOW_UPLOAD, manual=False, alert_min_upload_mbps=30)
     out, posts = ps.test(manual=False)
     assert out["alerts"] == []
-    assert embed(posts[0])["description"] == "🔁 Rechecked: the earlier ⬆<30 was a blip"
+    assert embed(posts[0])["description"] == "🔁 Rechecked: the earlier ↑<30 was a blip"
     assert ps.redis.get(ps.ps._RECHECK_KEY) is None
 
 
@@ -189,26 +189,26 @@ def test_alerts_only_mode_stays_quiet_after_a_blip(ps):
 
 def test_run_now_alerts_at_once(ps):
     out, _ = ps.test(SLOW_UPLOAD, manual=True, alert_min_upload_mbps=30)
-    assert out["alerts"] == ["⬆<30"] and ps.redis.get(ps.ps._RECHECK_KEY) is None
+    assert out["alerts"] == ["↑<30"] and ps.redis.get(ps.ps._RECHECK_KEY) is None
 
 
 def test_vpn_alert_is_never_held(ps):
     vpn = dict(FAKE_RESULT, interface=dict(FAKE_RESULT["interface"], name="tun0"))
     ps.test(vpn, vpn_check="auto")
     out, _ = ps.test(SLOW_UPLOAD, manual=False, alert_min_upload_mbps=30)
-    assert "VPN off" in out["alerts"] and "⬆<30" in out["alerts"]
+    assert "VPN off" in out["alerts"] and "↑<30" in out["alerts"]
     assert ps.redis.get(ps.ps._RECHECK_KEY) is None
 
 
 def test_ongoing_alert_is_not_rechecked_again(ps):
     ps.test(SLOW_UPLOAD, manual=True, alert_min_upload_mbps=30)
     out, _ = ps.test(SLOW_UPLOAD, manual=False)
-    assert out["alerts"] == ["⬆<30"] and ps.redis.get(ps.ps._RECHECK_KEY) is None
+    assert out["alerts"] == ["↑<30"] and ps.redis.get(ps.ps._RECHECK_KEY) is None
 
 
 def test_recheck_can_be_turned_off(ps):
     out, _ = ps.test(SLOW_UPLOAD, manual=False, alert_min_upload_mbps=30, recheck_before_alerting=False)
-    assert out["alerts"] == ["⬆<30"]
+    assert out["alerts"] == ["↑<30"]
 
 
 def test_recheck_without_redis(env, monkeypatch):
@@ -216,20 +216,20 @@ def test_recheck_without_redis(env, monkeypatch):
     e.ps._run_speedtest = lambda logger, server_id=None, auto_update=True: dict(SLOW_UPLOAD)
     e.settings["alert_min_upload_mbps"] = 30
     assert e.ps._do_one_run(e.settings, e.logger, manual=False)["alerts"] == []
-    assert e.ps._do_one_run(e.settings, e.logger, manual=False)["alerts"] == ["⬆<30"]
+    assert e.ps._do_one_run(e.settings, e.logger, manual=False)["alerts"] == ["↑<30"]
 
 
 def test_scheduler_queues_the_recheck_once_when_due(ps):
     ps.settings["scheduler_interval"] = "60"
     ps.redis.set(ps.ps._STATE_KEY, json.dumps({"next_run_at": time.time() + 3000, "started_at": time.time()}))
-    ps.ps._set_recheck(ps.logger, {"at": time.time() - 1, "codes": ["upload"], "names": ["⬆<30"]})
+    ps.ps._set_recheck(ps.logger, {"at": time.time() - 1, "codes": ["upload"], "names": ["↑<30"]})
     queued = []
     ps.start_leader(dispatch=lambda action, params: queued.append((action, params)))
     assert wait_for(lambda: queued)
     time.sleep(0.3)
     assert queued == [("run_now", {"scheduled": True, "recheck": True})]
     assert json.loads(ps.redis.get(ps.ps._RECHECK_KEY))["started"]
-    assert "🔁 Recheck running (⬆<30)" in ps.status(ps.ps.Plugin())
+    assert "🔁 Recheck running (↑<30)" in ps.status(ps.ps.Plugin())
 
 
 def test_recheck_is_dropped_when_someone_is_watching(ps):
@@ -250,14 +250,14 @@ def test_no_plan_changes_nothing(ps):
 
 def test_result_shows_share_of_plan(ps):
     out, posts = ps.test(SLOW_UPLOAD, plan_download_mbps=1000, plan_upload_mbps=35)
-    assert "⬇ 91% · ⬆ 51% of plan" in out["message"]
+    assert "↓ 91% · ↑ 51% of plan" in out["message"]
     assert field(posts[0], "Download") == "912.4 Mbps\n▰▰▰▰▰▰▰▰▰▱\n91% of plan\n\u200b"
     assert field(posts[0], "Upload") == "18.0 Mbps\n▰▰▰▰▰▱▱▱▱▱\n51% of plan\n\u200b"
 
 
 def test_plan_can_be_upload_only(ps):
     out, posts = ps.test(plan_upload_mbps="35")
-    assert "⬆ 119% of plan" in out["message"]
+    assert "↑ 119% of plan" in out["message"]
     assert field(posts[0], "Download") == "912.4 Mbps\n\u200b"
 
 
@@ -266,13 +266,13 @@ def test_plain_discord_and_log_show_share_of_plan(ps, caplog):
     with caplog.at_level(logging.INFO):
         _, posts = ps.test(discord_style="plain", plan_download_mbps=1000)
     assert "> Download: `912.4 Mbps` (91% of plan)" in posts[0]
-    assert "⬇ 912.4 Mbps (91% of plan)" in caplog.text
+    assert "↓ 912.4 Mbps (91% of plan)" in caplog.text
 
 
 def test_status_shows_usual_as_share_of_plan(ps):
     ps.normal_week()
     ps.settings.update(plan_download_mbps=1000, plan_upload_mbps=35)
-    assert "(5 tests in 7 days, ⬇ 91% · ⬆ 119% of plan)" in ps.status(ps.ps.Plugin())
+    assert "(5 tests in 7 days, ↓ 91% · ↑ 119% of plan)" in ps.status(ps.ps.Plugin())
 
 
 def test_bad_plan_value_is_ignored(ps):
@@ -314,9 +314,9 @@ def test_traffic_during_the_test_is_shown(ps):
     out = run_now(ps)
     t = out["result"]["dispatcharr_traffic"]
     assert 8 <= t["from_providers"] <= 10.5 and 16 <= t["to_viewers"] <= 20.5  # 2 and 4 Mbit over ~0.2 s
-    assert "Dispatcharr ⬇" in out["message"]
+    assert "Dispatcharr ↓" in out["message"]
     value = field(ps.posts[-1], "Dispatcharr during this test")
-    assert "Mbps from providers · ⬆" in value and "Mbps to remote viewers" in value
+    assert "Mbps from providers · ↑" in value and "Mbps to remote viewers" in value
 
 
 def test_vod_viewers_count_too(ps):
@@ -328,7 +328,7 @@ def test_vod_viewers_count_too(ps):
 def test_idle_dispatcharr_shows_nothing(ps):
     streaming_during_test(ps)
     out = run_now(ps)
-    assert "dispatcharr_traffic" not in out["result"] and "Dispatcharr ⬇" not in out["message"]
+    assert "dispatcharr_traffic" not in out["result"] and "Dispatcharr ↓" not in out["message"]
     assert field(ps.posts[-1], "Dispatcharr during") is None
 
 
@@ -358,7 +358,7 @@ def test_traffic_in_plain_discord(ps):
     streaming_during_test(ps, viewer_bytes=500_000)
     ps.settings["discord_style"] = "plain"
     run_now(ps)
-    assert "> Dispatcharr during this test: ⬆" in ps.posts[-1]
+    assert "> Dispatcharr during this test: ↑" in ps.posts[-1]
 
 
 @pytest.mark.parametrize("ip", ["192.168.1.50", "10.0.0.7", "172.18.0.3", "127.0.0.1", "fe80::1", "::ffff:192.168.1.5"])

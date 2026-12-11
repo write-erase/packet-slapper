@@ -712,12 +712,12 @@ def _loaded_latency(direction):
 
 
 def _fmt_loaded(s, sep=" / "):
-    """'⬇ 45.2 ms / ⬆ 120.4 ms' from whichever directions were reported, or None."""
+    """'↓ 45.2 ms / ↑ 120.4 ms' from whichever directions were reported, or None."""
     parts = []
     if s.get("download_latency_ms") is not None:
-        parts.append(f"\u2b07 {s['download_latency_ms']:g} ms")
+        parts.append(f"\u2193 {s['download_latency_ms']:g} ms")
     if s.get("upload_latency_ms") is not None:
-        parts.append(f"\u2b06 {s['upload_latency_ms']:g} ms")
+        parts.append(f"\u2191 {s['upload_latency_ms']:g} ms")
     return sep.join(parts) or None
 
 
@@ -949,7 +949,7 @@ def _usual(history, now=None):
 def _compare_with_usual(s, usual):
     """[(short, detail), ...] for each number far off your usual. Empty when all look normal."""
     out = []
-    for key, name, arrow in (("download", "Download", "\u2b07"), ("upload", "Upload", "\u2b06")):
+    for key, name, arrow in (("download", "Download", "\u2193"), ("upload", "Upload", "\u2191")):
         value, normal = s.get(f"{key}_mbps"), usual.get(key)
         if value is not None and normal and value < normal * _USUAL_SPEED_SHARE:
             pct = round(100 * value / normal)
@@ -967,10 +967,10 @@ def _compare_with_usual(s, usual):
 
 
 def _fmt_usual(usual):
-    """'⬇ 881 · ⬆ 37 Mbps · ping 13 ms'"""
+    """'↓ 881 · ↑ 37 Mbps · ping 13 ms'"""
     parts = []
     if usual.get("download") is not None and usual.get("upload") is not None:
-        parts.append(f"\u2b07 {usual['download']:.0f} \u00b7 \u2b06 {usual['upload']:.0f} Mbps")
+        parts.append(f"\u2193 {usual['download']:.0f} \u00b7 \u2191 {usual['upload']:.0f} Mbps")
     if usual.get("ping") is not None:
         parts.append(f"ping {usual['ping']:.0f} ms")
     return " \u00b7 ".join(parts)
@@ -991,10 +991,10 @@ def _pct_of_plan(value, plan_value):
 
 
 def _fmt_plan_share(s):
-    """'⬇ 90% · ⬆ 108% of plan' for a result (or for usual numbers), or None."""
+    """'↓ 90% · ↑ 108% of plan' for a result (or for usual numbers), or None."""
     plan = s.get("plan") or {}
     parts = []
-    for key, arrow in (("download", "\u2b07"), ("upload", "\u2b06")):
+    for key, arrow in (("download", "\u2193"), ("upload", "\u2191")):
         pct = _pct_of_plan(s.get(f"{key}_mbps", s.get(key)), plan.get(key))
         if pct is not None:
             parts.append(f"{arrow} {pct}%")
@@ -1109,14 +1109,14 @@ def _traffic_during(before, after):
 
 
 def _fmt_traffic(t, short=False):
-    """'⬇ 8.1 Mbps from providers · ⬆ 12.4 Mbps to remote viewers' (or 'Dispatcharr ⬇ 8.1 ⬆ 12.4 Mbps')."""
+    """'↓ 8.1 Mbps from providers · ↑ 12.4 Mbps to remote viewers' (or 'Dispatcharr ↓ 8.1 ↑ 12.4 Mbps')."""
     down, up = t.get("from_providers") or 0, t.get("to_viewers") or 0
     if short:
-        parts = ([f"\u2b07 {down:g}"] if down >= _TRAFFIC_MIN_MBPS else []) + \
-                ([f"\u2b06 {up:g}"] if up >= _TRAFFIC_MIN_MBPS else [])
+        parts = ([f"\u2193 {down:g}"] if down >= _TRAFFIC_MIN_MBPS else []) + \
+                ([f"\u2191 {up:g}"] if up >= _TRAFFIC_MIN_MBPS else [])
         return "Dispatcharr " + " ".join(parts) + " Mbps"
-    parts = ([f"\u2b07 {down:g} Mbps from providers"] if down >= _TRAFFIC_MIN_MBPS else []) + \
-            ([f"\u2b06 {up:g} Mbps to remote viewers"] if up >= _TRAFFIC_MIN_MBPS else [])
+    parts = ([f"\u2193 {down:g} Mbps from providers"] if down >= _TRAFFIC_MIN_MBPS else []) + \
+            ([f"\u2191 {up:g} Mbps to remote viewers"] if up >= _TRAFFIC_MIN_MBPS else [])
     return " \u00b7 ".join(parts)
 
 
@@ -1474,8 +1474,8 @@ def _format_popup_message(s):
     _format_ui_message.
     """
     parts = [
-        f"\u2b07 {s['download_mbps']} Mbps",
-        f"\u2b06 {s['upload_mbps']} Mbps",
+        f"\u2193 {s['download_mbps']} Mbps",
+        f"\u2191 {s['upload_mbps']} Mbps",
         f"Ping {s['latency_ms']} ms",
         f"Loss {_fmt_loss(s['packet_loss'])}",
         f"Jitter {s['jitter_ms']} ms",
@@ -1484,7 +1484,7 @@ def _format_popup_message(s):
     if down is not None and up is not None:
         parts.append(f"Loaded {down:.0f}/{up:.0f} ms")  # download/upload, rounded to fit the popup
     elif down is not None or up is not None:
-        arrow, value = ("\u2b07", down) if down is not None else ("\u2b06", up)
+        arrow, value = ("\u2193", down) if down is not None else ("\u2191", up)
         parts.append(f"Loaded {arrow} {value:.0f} ms")
     if s.get("bufferbloat_grade"):
         parts.append(f"Bloat {s['bufferbloat_grade']}")
@@ -1511,8 +1511,8 @@ def _format_ui_message(s):
     Fields are separated with ' | ' and the numbers you care about come first.
     """
     parts = [
-        f"\u2b07 {s['download_mbps']} Mbps{_plan_suffix(s, 'download')}",
-        f"\u2b06 {s['upload_mbps']} Mbps{_plan_suffix(s, 'upload')}",
+        f"\u2193 {s['download_mbps']} Mbps{_plan_suffix(s, 'download')}",
+        f"\u2191 {s['upload_mbps']} Mbps{_plan_suffix(s, 'upload')}",
         f"Ping {s['latency_ms']} ms (jitter {s['jitter_ms']} ms)",
     ]
     loaded = _fmt_loaded(s)
@@ -1588,13 +1588,13 @@ def _plan_line(s, key):
 
 
 def _loaded_short(s):
-    """'⬇ 108 · ⬆ 17 ms' (whole ms, for a narrow field), or None."""
+    """'↓ 108 · ↑ 17 ms' (whole ms, for a narrow field), or None."""
     down, up = s.get("download_latency_ms"), s.get("upload_latency_ms")
     parts = []
     if down is not None:
-        parts.append(f"\u2b07 {down:.0f}")
+        parts.append(f"\u2193 {down:.0f}")
     if up is not None:
-        parts.append(f"\u2b06 {up:.0f}")
+        parts.append(f"\u2191 {up:.0f}")
     return " \u00b7 ".join(parts) + " ms" if parts else None
 
 
@@ -1721,7 +1721,7 @@ def _discord_embed(s, include_ip=False):
 
 
 def _usual_text(s, sep):
-    """'Normal · usual ⬇ 881 · ⬆ 37 Mbps · ping 13 ms', or what's off, then the usual numbers."""
+    """'Normal · usual ↓ 881 · ↑ 37 Mbps · ping 13 ms', or what's off, then the usual numbers."""
     usual = f"usual {_fmt_usual(s['usual'])}"
     if not s.get("vs_usual"):
         return f"Normal \u00b7 {usual}"
@@ -2223,10 +2223,10 @@ def _evaluate_alerts(summary, settings, logger):
             alerts[code] = (f"{short}>{limit:g}{unit}",
                             f"{label} {value:g}{'' if unit == '%' else ' '}{unit} is above your {limit:g}{'' if unit == '%' else ' '}{unit} alert{extra}.")
 
-    low("download", "alert_min_download_mbps", summary.get("download_mbps"), "\u2b07", "Download", "Mbps")
-    low("upload", "alert_min_upload_mbps", summary.get("upload_mbps"), "\u2b06", "Upload", "Mbps")
+    low("download", "alert_min_download_mbps", summary.get("download_mbps"), "\u2193", "Download", "Mbps")
+    low("upload", "alert_min_upload_mbps", summary.get("upload_mbps"), "\u2191", "Upload", "Mbps")
     high("loss", "alert_max_loss_pct", summary.get("packet_loss"), "Loss", "Packet loss", "%")
-    high("loaded", "alert_max_loaded_latency_ms", summary.get("download_latency_ms"), "Loaded", "Loaded ping \u2b07", "ms",
+    high("loaded", "alert_max_loaded_latency_ms", summary.get("download_latency_ms"), "Loaded", "Loaded ping \u2193", "ms",
          " (bufferbloat, a common cause of buffering)")
     worst = str(settings.get("alert_bufferbloat_worse_than") or "off").strip().upper()
     grade = summary.get("bufferbloat_grade")
@@ -2651,7 +2651,7 @@ def _record_last_run(logger, outcome, manual):
         return
     if status in ("ok", "publish_error"):
         r = outcome.get("result") or {}
-        detail = f"\u2b07 {r.get('download_mbps')} / \u2b06 {r.get('upload_mbps')} Mbps"
+        detail = f"\u2193 {r.get('download_mbps')} / \u2191 {r.get('upload_mbps')} Mbps"
         if r.get("bufferbloat_grade"):
             detail += f" \u00b7 bloat {r['bufferbloat_grade']}"
         if status == "publish_error":

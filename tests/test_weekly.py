@@ -116,7 +116,7 @@ def test_weekly_summary_numbers(w):
     s = w.ps._weekly_summary(full_week(), UTC, LAST_WEEK)
     t = s["this"]
     assert t["tests"] == 29 and t["skipped"] == 1 and t["failed"] == 1
-    assert t["alert_tests"] == 1 and t["alert_names"] == [("⬆<30", 1)]
+    assert t["alert_tests"] == 1 and t["alert_names"] == [("⬆<30", 1)]  # saved by an earlier version
     assert t["up"]["low"] == 15.0 and t["up"]["high"] == 36.0
     assert s["start_label"] == "Mon Dec 7" and s["end_label"] == "Sun Dec 13"
     assert s["change"]["down"] == -1 and s["change"]["ping"] == pytest.approx(1.0)
@@ -207,7 +207,7 @@ def test_skips_and_alerts_are_saved_and_skips_are_not_failures(w):
     w.settings.update(alert_min_upload_mbps=100, recheck_before_alerting=False)
     w.ps._do_one_run(w.settings, w.logger, manual=True)
     history = w.ps._load_history()
-    assert history[0].get("skipped") is True and history[1]["alerts"] == ["⬆<100"]
+    assert history[0].get("skipped") is True and history[1]["alerts"] == ["↑<100"]
     for _ in range(5):
         w.ps._add_to_history(entry(datetime.now(UTC)), w.logger)
     usual = w.ps._usual(w.ps._load_history())
