@@ -87,7 +87,7 @@ Packet Slapper only reads Dispatcharr's live proxy data; it never changes it.
 
 1. **Run your first test.** On the **Plugins** page, open Packet Slapper and click **Run** in the **Run speedtest now** box. The result appears after about 30 seconds.
 2. **Schedule regular tests.** Under **Schedule**, set **Scheduler** to an interval such as **Every hour**. To test at specific times instead, choose **At set times** and enter them in **Run at**, for example `03:00, 15:00`. Save your settings.
-3. **Optionally, connect Discord.** Under **Discord**, enter a webhook URL, save, and then click **Test** in the **Send test message** box to confirm that it works.
+3. **Optionally, connect Discord.** Under **Discord**, enter a webhook URL, save, and then click **Send** in the **Send test message** box to confirm that it works.
 4. **Optionally, enter your plan and alert limits.** Under **Alerts**, enter the speeds your internet plan promises and any alert limits you want.
 
 ## Running tests
@@ -179,11 +179,11 @@ Packet Slapper's actions are listed on its plugin page, each in its own box with
 | Action | Button | What it does |
 | --- | --- | --- |
 | **Run speedtest now** | **Run** | Runs a test and shows its progress. |
-| **Send test message** | **Test** | Posts a test message to your Discord webhook without running a test. |
-| **Status** | **Status** | Shows the schedule, the next test, the last result, your usual numbers, the last MTU check, recent buffering, any pending recheck and any active alerts. |
+| **Status** | **Show** | Shows the schedule, the next test, the last result, your usual numbers, the last MTU check, recent buffering, any pending recheck and any active alerts. |
 | **Check active streams** | **Check** | Shows whether anyone is watching or a DVR recording is running or about to start. These are the checks the scheduler makes before skipping a test. |
 | **Find servers** | **Find** | Lists the Ookla servers nearest to Dispatcharr's connection, so you can choose one to use for every test. |
 | **Find MTU** | **Find** | Checks whether large packets can pass through the connection, and recommends an MTU if they cannot. |
+| **Send test message** | **Send** | Posts a test message to your Discord webhook without running a test. |
 
 ### Find servers
 
