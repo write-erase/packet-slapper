@@ -552,52 +552,52 @@
     {
       "id": "run_now",
       "label": "Run speedtest now",
-      "description": "Runs a speedtest now. Progress and the result show here (about 30 seconds). The result also goes to Discord (if set up), the log, Status and this plugin's run history.",
+      "description": "Runs a speedtest and shows its progress. The result also goes to Discord, the log, Status and the run history.",
       "button_label": "   Run   ",
       "button_variant": "filled",
-      "button_color": "blue",
+      "button_color": "green",
       "async": true
-    },
-    {
-      "id": "test_webhook",
-      "label": "Send test message",
-      "description": "Posts a test message to your Discord webhook without running a speedtest.",
-      "button_label": "  Test  ",
-      "button_variant": "filled",
-      "button_color": "blue"
     },
     {
       "id": "scheduler_status",
       "label": "Status",
-      "description": "Shows the schedule, when the next test is due, how the last test went, your usual numbers, recent buffering, the last MTU check, any pending recheck and any active alerts.",
-      "button_label": "Status",
-      "button_variant": "filled",
+      "description": "Shows the schedule, the next test, the last result, your usual numbers, recent buffering, the last MTU check and any active alerts.",
+      "button_label": " Show ",
+      "button_variant": "light",
       "button_color": "blue"
     },
     {
       "id": "check_streams",
       "label": "Check active streams",
-      "description": "Shows whether anyone is watching live TV, VOD or catch-up, and whether a DVR recording is running or about to start. The scheduler checks the same things before skipping a test. Details go to the log. Does not run a speedtest.",
+      "description": "Shows whether anyone is watching or a recording is due: what the scheduler checks before skipping a test.",
       "button_label": "Check",
-      "button_variant": "filled",
+      "button_variant": "light",
       "button_color": "blue"
     },
     {
       "id": "find_servers",
       "label": "Find servers",
-      "description": "Finds the Ookla servers nearest to Dispatcharr's connection and offers them as a list under 'Speedtest server' (the page reloads its settings to show it). The nearest three show here; the full list goes to Discord (if set up) and the log. Does not run a speedtest.",
+      "description": "Lists the Ookla servers nearest to Dispatcharr's connection, so you can pin one under Speedtest server.",
       "button_label": "  Find  ",
-      "button_variant": "filled",
-      "button_color": "blue"
+      "button_variant": "outline",
+      "button_color": "grape"
     },
     {
       "id": "find_mtu",
       "label": "Find MTU",
-      "description": "Measures the largest packet that can pass through Dispatcharr's connection, including any VPN, and recommends a lower MTU if the current one is too high. Takes 10 to 30 seconds; does not run a speedtest.",
-      "button_label": "  Find  ",
-      "button_variant": "filled",
-      "button_color": "blue",
+      "description": "Measures the largest packet that can pass through Dispatcharr's connection, including any VPN, and recommends a lower MTU if the current one is too high. Takes 10 to 30 seconds.",
+      "button_label": "  Find  ",
+      "button_variant": "outline",
+      "button_color": "grape",
       "async": true
+    },
+    {
+      "id": "test_webhook",
+      "label": "Send test message",
+      "description": "Posts a test message to your Discord webhook.",
+      "button_label": "  Send  ",
+      "button_variant": "light",
+      "button_color": "gray"
     }
   ]
 }
