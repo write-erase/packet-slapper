@@ -12,18 +12,18 @@ ps = load_plugin()
 def test_loaded_latency_in_summary_log_and_discord():
     s = ps._summarize_result(FAKE_RESULT, "UTC")
     assert s["download_latency_ms"] == 45.2 and s["upload_latency_ms"] == 120.4
-    assert "Loaded ping ⬇ 45.2 ms / ⬆ 120.4 ms" in ps._format_ui_message(s)
+    assert "Loaded ping ↓ 45.2 ms / ↑ 120.4 ms" in ps._format_ui_message(s)
     embed = ps._discord_embed(s)["embeds"][0]
     loaded = next(f for f in embed["fields"] if "Loaded ping" in f["name"])
-    assert loaded == {"name": "\u29d6\u2002Loaded ping", "value": "\u2b07 45 \u00b7 \u2b06 120 ms\n\u200b", "inline": True}
-    assert "> Loaded latency: ⬇ 45.2 ms / ⬆ 120.4 ms" in ps._format_discord_message(s)
+    assert loaded == {"name": "\u29d6\u2002Loaded ping", "value": "\u2193 45 \u00b7 \u2191 120 ms\n\u200b", "inline": True}
+    assert "> Loaded latency: ↓ 45.2 ms / ↑ 120.4 ms" in ps._format_discord_message(s)
 
 
 def test_popup_has_compact_loaded_latency():
     s = ps._summarize_result(FAKE_RESULT, "UTC")
     assert "| Jitter 0.71 ms | Loaded 45/120 ms | Bloat C | Host:" in ps._format_popup_message(s)
     only_up = dict(FAKE_RESULT, download={"bandwidth": 1})
-    assert "| Loaded \u2b06 120 ms |" in ps._format_popup_message(ps._summarize_result(only_up, "UTC"))
+    assert "| Loaded \u2191 120 ms |" in ps._format_popup_message(ps._summarize_result(only_up, "UTC"))
 
 
 def test_missing_loaded_latency_is_left_out():

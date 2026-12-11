@@ -125,7 +125,7 @@ A poor grade on an otherwise fast connection is a common cause of IPTV buffering
 
 ### Comparison with your usual numbers
 
-Packet Slapper keeps your results from the last 15 days in its data folder. Once it has at least 5 successful tests from the last 7 days, it compares every new result with your usual numbers, which are the medians of those tests. When a new result is well outside that range, it says so, for example "⬆ 43% of usual" or "Ping 259 ms (usual 13)".
+Packet Slapper keeps your results from the last 15 days in its data folder. Once it has at least 5 successful tests from the last 7 days, it compares every new result with your usual numbers, which are the medians of those tests. When a new result is well outside that range, it says so, for example "↑ 43% of usual" or "Ping 259 ms (usual 13)".
 
 Your usual numbers appear in Discord, in the log and in **Status**. The popup mentions them only when something is unusual.
 
@@ -135,7 +135,7 @@ If you enter the speeds your plan promises in **Internet download speed** and **
 
 ### Dispatcharr's own traffic
 
-If Dispatcharr is streaming while a test runs, the result shows how much data it was moving at the same time, for example "⬇ 8.1 Mbps from providers · ⬆ 12.4 Mbps to remote viewers". Channels being watched are downloaded from your providers and compete with the test's download, while viewers outside your home use your upload. Viewers on your local network do not use your internet connection, so they are not counted. This helps you tell a busy connection apart from a slow one.
+If Dispatcharr is streaming while a test runs, the result shows how much data it was moving at the same time, for example "↓ 8.1 Mbps from providers · ↑ 12.4 Mbps to remote viewers". Channels being watched are downloaded from your providers and compete with the test's download, while viewers outside your home use your upload. Viewers on your local network do not use your internet connection, so they are not counted. This helps you tell a busy connection apart from a slow one.
 
 ### Recent buffering
 

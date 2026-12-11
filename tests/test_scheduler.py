@@ -157,7 +157,7 @@ def test_status_shows_exit_ip_and_metrics_leave_it_out(env):
     p = e.ps.Plugin()
     out = p.run("run_now", {}, e.ctx)
     assert out["status"] == "ok"
-    assert "(manual) \u2705 \u2b07 912.4 / \u2b06 41.8 Mbps" in e.status(p)
+    assert "(manual) \u2705 \u2193 912.4 / \u2191 41.8 Mbps" in e.status(p)
     metrics = json.loads(e.redis.get(e.ps._METRICS_KEY))
     assert "exit_ip" not in metrics["result"]
     assert metrics["result"]["result_url"].startswith("https://www.speedtest.net/")

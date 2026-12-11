@@ -98,11 +98,11 @@ def test_vpn_memory_survives_restart(run):
 
 
 @pytest.mark.parametrize("settings, result_change, short, detail", [
-    ({"alert_min_download_mbps": 1000}, {}, "⬇<1000", "Download 912.4 Mbps is below your 1000 Mbps alert."),
-    ({"alert_min_upload_mbps": "50"}, {}, "⬆<50", "Upload 41.8 Mbps is below your 50 Mbps alert."),
+    ({"alert_min_download_mbps": 1000}, {}, "↓<1000", "Download 912.4 Mbps is below your 1000 Mbps alert."),
+    ({"alert_min_upload_mbps": "50"}, {}, "↑<50", "Upload 41.8 Mbps is below your 50 Mbps alert."),
     ({"alert_max_loss_pct": 1}, {"packetLoss": 2.5}, "Loss>1%", "Packet loss 2.5% is above your 1% alert."),
     ({"alert_max_loaded_latency_ms": 30}, {}, "Loaded>30ms",
-     "Loaded ping ⬇ 45.2 ms is above your 30 ms alert (bufferbloat, a common cause of buffering)."),
+     "Loaded ping ↓ 45.2 ms is above your 30 ms alert (bufferbloat, a common cause of buffering)."),
 ])
 def test_thresholds(run, settings, result_change, short, detail):
     out, posts = run(result=dict(FAKE_RESULT, **result_change), **settings)
@@ -132,7 +132,7 @@ def test_alerts_only_mode_posts_on_start_change_and_recovery(run):
     assert out["message"].endswith("| ✅ Back to normal | Discord ✓")
     e = embed(posts[0])
     assert e["title"] == "✅ Speedtest result"
-    assert e["description"] == "✅ Back to normal (⬇<1000, ⬆<50)"
+    assert e["description"] == "✅ Back to normal (↓<1000, ↑<50)"
     _, posts = run()
     assert posts == []  # back to quiet
 
@@ -141,14 +141,14 @@ def test_every_mode_marks_recovery_on_the_normal_post(run):
     run(alert_min_upload_mbps=50)
     out, posts = run(alert_min_upload_mbps="")
     assert "✅ Back to normal" in out["message"]
-    assert embed(posts[0])["description"] == "✅ Back to normal (⬆<50)"
+    assert embed(posts[0])["description"] == "✅ Back to normal (↑<50)"
 
 
 def test_partial_recovery_lists_what_cleared(run):
     run(alert_min_upload_mbps=50, alert_min_download_mbps=1000)
     _, posts = run(alert_min_upload_mbps="")
     assert embed(posts[0])["description"] == (
-        "⚠ Download 912.4 Mbps is below your 1000 Mbps alert.\n✅ Cleared: ⬆<50")
+        "⚠ Download 912.4 Mbps is below your 1000 Mbps alert.\n✅ Cleared: ↑<50")
 
 
 def test_failed_tests_alert_once_in_alerts_mode(run):

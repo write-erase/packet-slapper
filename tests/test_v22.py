@@ -54,7 +54,7 @@ def test_grade_alert(env):
 def test_status_shows_the_grade(env):
     e = env()
     e.ps._do_one_run(e.settings, e.logger, manual=True)
-    assert "⬇ 912.4 / ⬆ 41.8 Mbps · bloat C" in e.status(e.ps.Plugin())
+    assert "↓ 912.4 / ↑ 41.8 Mbps · bloat C" in e.status(e.ps.Plugin())
 
 
 # --- Buffering from Dispatcharr's event log ---
@@ -137,7 +137,7 @@ def test_buffering_alert_posts_once_an_hour(env, monkeypatch):
     embed = posts[0]["embeds"][0]
     assert embed["title"] == "⚠ Buffering in Dispatcharr"
     assert embed["description"].startswith("3× in the last hour (ESPN 2, CNN 1)\n\nLast speedtest ")
-    assert "⬇ 912.4 / ⬆ 41.8 Mbps · bloat C" in embed["description"]
+    assert "↓ 912.4 / ↑ 41.8 Mbps · bloat C" in embed["description"]
     assert not e.ps._check_buffering_alert(e.settings, e.logger, e.redis)  # not again within the hour
     assert len(posts) == 1
 
