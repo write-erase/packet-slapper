@@ -4,8 +4,9 @@ import logging
 
 import pytest
 
-import plugin as ps
-from conftest import FAKE_RESULT
+from conftest import FAKE_RESULT, load_plugin
+
+ps = load_plugin()
 
 
 def dressed(payload):
