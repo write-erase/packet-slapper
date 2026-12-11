@@ -8,7 +8,26 @@
   Speedtests for <a href="https://github.com/Dispatcharr/Dispatcharr">Dispatcharr</a>, run from inside Dispatcharr itself.
 </p>
 
+<p align="center">
+  <a href="https://github.com/write-erase/packet-slapper/releases/latest"><img src="https://img.shields.io/github/v/release/write-erase/packet-slapper" alt="Latest release"></a>
+  <a href="https://github.com/write-erase/packet-slapper/actions/workflows/tests.yml"><img src="https://github.com/write-erase/packet-slapper/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
+  <img src="https://img.shields.io/badge/Dispatcharr-0.34%2B-blue" alt="Dispatcharr 0.34 or newer">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/write-erase/packet-slapper" alt="License: MIT"></a>
+</p>
+
 Packet Slapper runs the official Ookla Speedtest CLI from inside Dispatcharr, so it measures the same network path that Dispatcharr uses, including any VPN. It needs no separate container and no access to the Docker socket.
+
+<p align="center"><strong>Speedtest Traffic Flow</strong></p>
+
+<p align="center">
+  <img src="docs/how-it-works.svg" alt="How Packet Slapper tests: outbound traffic starts at Packet Slapper inside Dispatcharr and goes through the VPN, if used, and the internet to an Ookla server; return traffic comes back the same way; results go to Dispatcharr, Discord and Prometheus" width="760">
+</p>
+
+<p align="center"><strong>Speedtest Results in Discord</strong></p>
+
+<p align="center">
+  <img src="docs/discord-post.png" alt="A Packet Slapper speedtest result posted in Discord" width="440">
+</p>
 
 ## Highlights
 
@@ -79,7 +98,7 @@ The **Scheduler** setting runs tests at a fixed interval, from every 5 minutes t
 
 Because a speedtest uses real bandwidth, scheduled tests are skipped while anyone is watching live TV, VOD or catch-up, and while a DVR recording is running or due to start within 3 minutes. A skipped test is retried every 30 minutes, or at the next scheduled time if that comes sooner. To test regardless, turn off **Skip scheduled tests while someone is watching**.
 
-Every test, manual or scheduled, is saved in the plugin's run history, where each result can be downloaded as JSON. Results are also written to the log and posted to Discord according to your Discord settings, and **Status** shows the latest one.
+Every test, manual or scheduled, is saved in the plugin's run history, where each result can be downloaded as JSON. Results are also written to the log and posted to Discord according to your Discord settings, and **Status** shows the latest one. Discord posts appear under the name Packet Slapper, with its logo.
 
 ## Results
 
@@ -183,6 +202,11 @@ To run the check, click **Find** in the **Find MTU** box. It takes 10 to 30 seco
 
 ## Settings
 
+Every setting, grouped as on the settings page.
+
+<details>
+<summary>Show all settings</summary>
+
 ### Schedule settings
 
 | Setting | Default | Notes |
@@ -228,6 +252,8 @@ To run the check, click **Find** in the **Find MTU** box. It takes 10 to 30 seco
 | --- | --- | --- |
 | Publish results for Prometheus | Off | See [Prometheus](#prometheus). |
 
+</details>
+
 ## The Speedtest CLI and privacy
 
 If the Speedtest CLI is not installed yet, Packet Slapper downloads it from `install.speedtest.net` in the background shortly after Dispatcharr starts. It checks for a newer version at most once a day and test-runs each new version before switching to it. To stay on your current version, turn off **Keep the Speedtest CLI up to date**.
@@ -242,6 +268,9 @@ If you monitor Dispatcharr with Prometheus, Packet Slapper can pass each result 
 
 1. In Packet Slapper, turn on **Publish results for Prometheus**.
 2. In the Dispatcharr Exporter, turn on the Packet Slapper integration, **[Integration: Packet Slapper] Include Statistics**. This requires Dispatcharr Exporter 3.2.0 or later. The loaded latency and skip metrics require version 3.3.0 or later.
+
+<details>
+<summary>How the result is stored and what the exporter publishes</summary>
 
 Packet Slapper stores the latest result in Redis under the key `packet_slapper:prometheus:latest`:
 
@@ -259,6 +288,8 @@ Packet Slapper stores the latest result in Redis under the key `packet_slapper:p
 - Tests skipped because someone is watching do not count as attempts, so `last_success_timestamp_seconds` can become old during long viewing sessions. Each skip sets `last_skip_timestamp_seconds`, which lets a staleness alert stay quiet while recent skips explain the gap.
 - Dispatcharr Exporter 3.3.0 and later publish the skip time as `dispatcharr_speedtest_last_skip_timestamp_seconds`, and loaded latency as `dispatcharr_speedtest_download_latency_ms` and `dispatcharr_speedtest_upload_latency_ms`.
 - The exit IP, your usual numbers, your plan, Dispatcharr's own traffic and recent buffering are never included.
+
+</details>
 
 ## Updating from 1.x
 

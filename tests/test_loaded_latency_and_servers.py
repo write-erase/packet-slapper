@@ -15,7 +15,7 @@ def test_loaded_latency_in_summary_log_and_discord():
     assert "Loaded ping ⬇ 45.2 ms / ⬆ 120.4 ms" in ps._format_ui_message(s)
     embed = ps._discord_embed(s)["embeds"][0]
     loaded = next(f for f in embed["fields"] if "Loaded ping" in f["name"])
-    assert loaded == {"name": "\u23f3 Loaded ping", "value": "\u2b07 45 \u00b7 \u2b06 120 ms", "inline": True}
+    assert loaded == {"name": "\u29d6\u2002Loaded ping", "value": "\u2b07 45 \u00b7 \u2b06 120 ms\n\u200b", "inline": True}
     assert "> Loaded latency: ⬇ 45.2 ms / ⬆ 120.4 ms" in ps._format_discord_message(s)
 
 
@@ -118,7 +118,7 @@ def test_find_servers_posts_full_list_to_discord(cli, monkeypatch):
     lines = embed["description"].split("\n")
     assert len(lines) == 5
     assert lines[0] == "`1001`  Alpha ISP, Chicago, IL"
-    assert lines[3] == "\u2b50 `1004`  Delta, Joliet, IL (pinned)"
+    assert lines[3] == "\u2605 `1004`  Delta, Joliet, IL (pinned)"
 
 
 def test_find_servers_discord_shared_city_and_plain_style(cli, monkeypatch):

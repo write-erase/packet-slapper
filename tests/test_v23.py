@@ -149,7 +149,7 @@ def test_scheduled_alert_waits_for_a_recheck(ps):
     assert out["alerts"] == []
     assert "Rechecking in 5 min: ⬆<30" in out["message"]
     assert "testing again in 5 minutes" in embed(posts[0])["description"]
-    assert embed(posts[0])["title"] == "Packet Slapper speedtest"  # not an alert yet
+    assert embed(posts[0])["title"] == "Speedtest result"  # not an alert yet
     pending = json.loads(ps.redis.get(ps.ps._RECHECK_KEY))
     assert pending["codes"] == ["upload"] and pending["at"] > time.time() + 250
     assert "🔁 Recheck at" in ps.status(ps.ps.Plugin())
@@ -160,7 +160,7 @@ def test_recheck_confirms_the_alert(ps):
     out, posts = ps.test(SLOW_UPLOAD, manual=False)
     assert out["alerts"] == ["⬆<30"]
     e = embed(posts[0])
-    assert e["title"] == "⚠ Packet Slapper speedtest"
+    assert e["title"] == "⚠ Speedtest result"
     assert "Confirmed by a second test 5 minutes after the first" in e["description"]
     assert ps.redis.get(ps.ps._RECHECK_KEY) is None
 
@@ -244,20 +244,20 @@ def test_recheck_is_dropped_when_someone_is_watching(ps):
 def test_no_plan_changes_nothing(ps):
     out, posts = ps.test()
     assert "plan" not in out["result"] and "of plan" not in out["message"]
-    assert field(posts[0], "Download") == "**912.4** Mbps"
+    assert field(posts[0], "Download") == "912.4 Mbps\n\u200b"
 
 
 def test_result_shows_share_of_plan(ps):
     out, posts = ps.test(SLOW_UPLOAD, plan_download_mbps=1000, plan_upload_mbps=35)
     assert "⬇ 91% · ⬆ 51% of plan" in out["message"]
-    assert field(posts[0], "Download") == "**912.4** Mbps\n91% of plan"
-    assert field(posts[0], "Upload") == "**18.0** Mbps\n51% of plan"
+    assert field(posts[0], "Download") == "912.4 Mbps\n▰▰▰▰▰▰▰▰▰▱\n91% of plan\n\u200b"
+    assert field(posts[0], "Upload") == "18.0 Mbps\n▰▰▰▰▰▱▱▱▱▱\n51% of plan\n\u200b"
 
 
 def test_plan_can_be_upload_only(ps):
     out, posts = ps.test(plan_upload_mbps="35")
     assert "⬆ 119% of plan" in out["message"]
-    assert field(posts[0], "Download") == "**912.4** Mbps"
+    assert field(posts[0], "Download") == "912.4 Mbps\n\u200b"
 
 
 def test_plain_discord_and_log_show_share_of_plan(ps, caplog):

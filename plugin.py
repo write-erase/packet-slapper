@@ -540,7 +540,7 @@ def _discord_servers_payload(servers, pinned, style):
         name = _clip(str(srv.get("name") or "Unknown").strip(), 60) if shared else _clip(_server_label(srv), 80)
         line = f"`{srv.get('id')}`  {name}"
         if pinned and str(srv.get("id")) == pinned:
-            line = f"\u2b50 {line} (pinned)"
+            line = f"\u2605 {line} (pinned)"
         lines.append(line)
     title = "Nearest Ookla servers" + (f" ({shared})" if shared else "")
     hint = "Put an ID in 'Speedtest server ID' to pin it."
@@ -769,12 +769,14 @@ def _summarize_result(result, tz_name):
 
     timestamp_utc = result.get("timestamp")
     time_display = time_local = "Unknown time"
+    time_iso = None
     if timestamp_utc:
         try:
             dt_utc = datetime.fromisoformat(str(timestamp_utc).replace("Z", "+00:00"))
         except Exception:
             time_local = time_display = str(timestamp_utc)
         else:
+            time_iso = dt_utc.astimezone(timezone.utc).isoformat()
             time_utc_str = dt_utc.strftime("%Y-%m-%d %H:%M:%S UTC")
             time_local = time_display = time_utc_str
             if ZoneInfo is not None:
@@ -810,6 +812,7 @@ def _summarize_result(result, tz_name):
         "server_host": server.get("host") or "Unknown host",
         "distance": f"{distance} km" if distance is not None else "N/A",
         "time_display": time_display,
+        "time_iso": time_iso,
         "time_local": time_local,
         # The public IP the test went out through: shows whether the VPN was in use.
         "exit_ip": exit_ip,
@@ -1212,7 +1215,7 @@ def _format_discord_message(s, include_ip=False):
         f"> Time: {s['time_display']}",
         f"> Latency: `{s['latency_ms']} ms` (Jitter: {s['jitter_ms']} ms)"
         + (f"\n> Loaded latency: {_fmt_loaded(s)}" if _fmt_loaded(s) else "")
-        + (f"\n> Bufferbloat: {_fmt_bloat(s)}" if _fmt_bloat(s) else ""),
+        + (f"\n> Bufferbloat: {_grade_dot(s['bufferbloat_grade'])} {_fmt_bloat(s)}" if _fmt_bloat(s) else ""),
         f"> Download: `{s['download_mbps']} Mbps`{_plan_suffix(s, 'download')}",
         f"> Upload: `{s['upload_mbps']} Mbps`{_plan_suffix(s, 'upload')}",
         f"> Packet Loss: `{_fmt_loss(s['packet_loss'], ' ')}`",
@@ -1233,7 +1236,7 @@ def _format_discord_message(s, include_ip=False):
 def _plan_line(s, key):
     """'90% of plan' on its own line under a speed in a narrow embed field, or ''."""
     pct = _pct_of_plan(s.get(f"{key}_mbps"), (s.get("plan") or {}).get(key))
-    return f"\n{pct}% of plan" if pct is not None else ""
+    return f"\n{_plan_bar(pct)}\n{pct}% of plan" if pct is not None else ""
 
 
 def _loaded_short(s):
@@ -1247,23 +1250,88 @@ def _loaded_short(s):
     return " \u00b7 ".join(parts) + " ms" if parts else None
 
 
+# Labels in Discord posts. Plain text symbols that Discord shows as text, not as colored
+# emoji (checked in a real post), so the card looks like one set of line icons.
+_SYM = {
+    "download": "\u2193", "upload": "\u2191", "ping": "\u25f7", "jitter": "\u223f",
+    "loss": "\u2298", "loaded": "\u29d6", "bloat": "\u224b", "server": "\u2316",
+    "isp": "\u2295", "new_ip": "\u21bb", "buffering": "\u25d4", "traffic": "\u21f5",
+    "usual": "\u25a4", "result": "\u2197",
+}
+# Discord turns these into colored emoji; in posts they become plain arrows like the rest.
+_DISCORD_ARROWS = str.maketrans({"\u2b07": "\u2193", "\u2b06": "\u2191"})
+_LOGO_URL = "https://raw.githubusercontent.com/write-erase/packet-slapper/main/logo.png"
+_PLAN_BAR_CELLS = 10
+
+
+def _label(key, text):
+    """'↓ Download': the symbol, a wider space (Discord keeps it) and the label."""
+    return f"{_SYM[key]}\u2002{text}"
+
+
+def _grade_dot(grade):
+    """Green for A+ to B, yellow for C, red for D and F."""
+    if grade in ("A+", "A", "B"):
+        return "\U0001f7e2"
+    return "\U0001f7e1" if grade == "C" else "\U0001f534"
+
+
+def _plan_bar(pct):
+    """'▰▰▰▰▰▰▰▰▰▱' for 90% (full at 100% or more)."""
+    filled = max(0, min(_PLAN_BAR_CELLS, round(pct / 100 * _PLAN_BAR_CELLS)))
+    return "\u25b0" * filled + "\u25b1" * (_PLAN_BAR_CELLS - filled)
+
+
+def _dress_for_discord(payload):
+    """Every Discord post goes out as Packet Slapper, with its logo: as the poster's
+    picture, and on embeds as the author line, a thumbnail and the footer icon, with the
+    version in the footer and a timestamp Discord shows in each reader's own time. Emoji
+    arrows become plain ones to match the other symbols."""
+    version = _MANIFEST.get("version", "")
+    body = {"content": payload} if isinstance(payload, str) else json.loads(json.dumps(payload))
+    body.setdefault("username", "Packet Slapper")
+    body.setdefault("avatar_url", _LOGO_URL)
+    if isinstance(body.get("content"), str):
+        body["content"] = body["content"].translate(_DISCORD_ARROWS)
+    for embed in body.get("embeds") or []:
+        for key in ("title", "description"):
+            if isinstance(embed.get(key), str):
+                embed[key] = embed[key].translate(_DISCORD_ARROWS)
+        for field in embed.get("fields") or []:
+            field["name"] = str(field.get("name", "")).translate(_DISCORD_ARROWS)
+            field["value"] = str(field.get("value", "")).translate(_DISCORD_ARROWS)
+        embed.setdefault("author", {"name": "Packet Slapper", "icon_url": _LOGO_URL})
+        embed.setdefault("thumbnail", {"url": _LOGO_URL})
+        footer = dict(embed.get("footer") or {})
+        brand = f"Packet Slapper {version}".strip()
+        text = str(footer.get("text") or "").translate(_DISCORD_ARROWS)
+        footer["text"] = _clip(f"{brand} \u00b7 {text}" if text else brand, 2000)
+        footer["icon_url"] = _LOGO_URL
+        embed["footer"] = footer
+        embed.setdefault("timestamp", datetime.now(timezone.utc).isoformat())
+    return body
+
+
 def _discord_embed(s, include_ip=False):
     """Discord embed. Every inline field holds one short value so the rows line up
     (speeds and ping, then jitter, loss and loaded ping); server, ISP and the result
     link get full-width lines below, where longer text has room."""
     fields = [
-        {"name": "\u2b07 Download", "value": f"**{s['download_mbps']}** Mbps{_plan_line(s, 'download')}", "inline": True},
-        {"name": "\u2b06 Upload", "value": f"**{s['upload_mbps']}** Mbps{_plan_line(s, 'upload')}", "inline": True},
-        {"name": "\u23f1 Ping", "value": f"**{s['latency_ms']}** ms", "inline": True},
-        {"name": "\u3030 Jitter", "value": f"{s['jitter_ms']} ms", "inline": True},
-        {"name": "\U0001f4e6 Packet loss", "value": _fmt_loss(s['packet_loss'], ' '), "inline": True},
+        {"name": _label("download", "Download"), "value": f"{s['download_mbps']} Mbps{_plan_line(s, 'download')}", "inline": True},
+        {"name": _label("upload", "Upload"), "value": f"{s['upload_mbps']} Mbps{_plan_line(s, 'upload')}", "inline": True},
+        {"name": _label("ping", "Ping"), "value": f"{s['latency_ms']} ms", "inline": True},
+        {"name": _label("jitter", "Jitter"), "value": f"{s['jitter_ms']} ms", "inline": True},
+        {"name": _label("loss", "Packet loss"), "value": _fmt_loss(s['packet_loss'], ' '), "inline": True},
     ]
     loaded = _loaded_short(s)
     if loaded:
-        fields.append({"name": "\u23f3 Loaded ping", "value": loaded, "inline": True})
+        fields.append({"name": _label("loaded", "Loaded ping"), "value": loaded, "inline": True})
+    for field in fields:
+        field["value"] += "\n\u200b"  # a blank line under each row of columns, for breathing room
     if s.get("bufferbloat_grade"):
-        fields.append({"name": "\U0001f6a6 Bufferbloat",
-                       "value": f"**{s['bufferbloat_grade']}** \u00b7 ping rises {s['bufferbloat_ms']:.0f} ms under load",
+        fields.append({"name": _label("bloat", "Bufferbloat"),
+                       "value": f"{_grade_dot(s['bufferbloat_grade'])} {s['bufferbloat_grade']} \u00b7 "
+                                f"ping rises {s['bufferbloat_ms']:.0f} ms under load",
                        "inline": False})
 
     where = f"{s['server_location']}, {s['server_country']}"
@@ -1272,31 +1340,35 @@ def _discord_embed(s, include_ip=False):
         server += f" \u00b7 {s['distance']}"
     if s.get("server_host") and s["server_host"] != "Unknown host":
         server += f"\n{_clip(s['server_host'], 120)}"  # plain text, so it wraps instead of breaking mid-word
-    fields.append({"name": "\U0001f4cd Server", "value": server, "inline": False})
+    fields.append({"name": _label("server", "Server"), "value": server, "inline": False})
 
     isp = _clip(s["isp"], 200)
     if include_ip and s.get("exit_ip"):
         isp += f" \u00b7 `{_clip(s['exit_ip'], 60)}`"
     if s.get("exit_ip_was"):
-        isp += f"\n\U0001f504 {_exit_change_text(s, include_ip)}"
-    fields.append({"name": "\U0001f310 ISP", "value": isp, "inline": False})
+        isp += f"\n{_SYM['new_ip']} {_exit_change_text(s, include_ip)}"
+    fields.append({"name": _label("isp", "ISP"), "value": isp, "inline": False})
     if s.get("buffering"):
-        fields.append({"name": "\U0001f4fa Buffering", "value": _clip(s["buffering"], 300), "inline": False})
+        fields.append({"name": _label("buffering", "Buffering"), "value": _clip(s["buffering"], 300), "inline": False})
     if s.get("dispatcharr_traffic"):
-        fields.append({"name": "\U0001f4e1 Dispatcharr during this test",
+        fields.append({"name": _label("traffic", "Dispatcharr during this test"),
                        "value": _fmt_traffic(s["dispatcharr_traffic"]), "inline": False})
     if s.get("usual"):
-        fields.append({"name": "\U0001f4ca Compared with usual", "value": _clip(_usual_text(s, "\n"), 500), "inline": False})
+        fields.append({"name": _label("usual", "Compared with usual"), "value": _clip(_usual_text(s, "\n"), 500), "inline": False})
 
+    where = str(s.get("server_location") or "").split(",")[0].strip()
+    footer = f"{_clip(str(s.get('server_name') or ''), 60)}" + (f", {_clip(where, 60)}" if where else "")
     embed = {
-        "title": "Packet Slapper speedtest",
+        "title": "Speedtest result",
         "color": 0x2ECC71,
         "fields": fields,
-        "footer": {"text": _clip(s["time_display"], 200)},
+        "footer": {"text": footer.strip(", ")},
     }
+    if s.get("time_iso"):
+        embed["timestamp"] = s["time_iso"]  # Discord shows it in each reader's own time
     if s.get("result_url"):
         embed["url"] = s["result_url"]  # the title links to the result page too
-        fields.append({"name": "\U0001f517 Result", "value": f"[View on speedtest.net]({s['result_url']})", "inline": False})
+        fields.append({"name": _label("result", "Result"), "value": f"[View on speedtest.net]({s['result_url']})", "inline": False})
     return {"embeds": [embed]}
 
 
@@ -1332,7 +1404,7 @@ def _discord_error_payload(message, style):
 def _discord_test_payload(style):
     if style == "plain":
         return "\u2705 Packet Slapper: test message."
-    return {"embeds": [{"title": "\u2705 Packet Slapper", "description": "Test message: your webhook works.", "color": 0x2ECC71}]}
+    return {"embeds": [{"title": "\u2705 Test message", "description": "Your webhook works.", "color": 0x2ECC71}]}
 
 
 def _post_to_discord(webhook_url, payload, logger):
@@ -1348,7 +1420,7 @@ def _post_to_discord(webhook_url, payload, logger):
         logger.error("Packet Slapper: the Discord webhook URL must start with https://")
         return False
 
-    body = {"content": payload} if isinstance(payload, str) else payload
+    body = _dress_for_discord(payload)
     req = urllib.request.Request(
         webhook_url,
         data=json.dumps(body).encode("utf-8"),
@@ -1869,10 +1941,10 @@ def _alert_payload(payload, alerts, cleared, style, notes=()):
         return "\n".join(lines) + "\n" + payload
     embed = dict(payload["embeds"][0])
     if alerts:
-        embed["title"] = "\u26a0 Packet Slapper speedtest"
+        embed["title"] = "\u26a0 Speedtest result"
         embed["color"] = 0xE74C3C if "vpn" in alerts else 0xF39C12  # red for a leak, amber otherwise
     elif cleared:
-        embed["title"] = "\u2705 Packet Slapper speedtest"
+        embed["title"] = "\u2705 Speedtest result"
     embed["description"] = _clip("\n".join(lines), 1500)
     return {"embeds": [embed]}
 
@@ -2281,7 +2353,8 @@ def _redis_get_json(client, key):
 
 # Kept out of the Prometheus key: the exit IP travels further there than in the Dispatcharr
 # UI, and the rest isn't a single number.
-_NOT_IN_METRICS = ("exit_ip", "exit_ip_was", "buffering", "usual", "vs_usual", "plan", "dispatcharr_traffic")
+_NOT_IN_METRICS = ("exit_ip", "exit_ip_was", "buffering", "usual", "vs_usual", "plan", "dispatcharr_traffic",
+                   "time_iso")
 
 
 def _publish_metrics(logger, ok, summary=None):

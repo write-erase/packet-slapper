@@ -169,7 +169,7 @@ def test_exit_ip_change_in_discord_hides_ips_unless_allowed(env, monkeypatch):
     run_with_ip(e, "203.0.113.45", discord_webhook_url="https://discord.example/x")
     run_with_ip(e, "198.51.100.7")
     isp = next(f for f in posts[-1]["embeds"][0]["fields"] if "ISP" in f["name"])["value"]
-    assert isp.endswith("\U0001f504 new exit IP since the last test")
+    assert isp.endswith("\u21bb new exit IP since the last test")
     assert "203.0.113.45" not in json.dumps(posts[-1]) and "198.51.100.7" not in json.dumps(posts[-1])
     run_with_ip(e, "192.0.2.9", discord_include_exit_ip=True)
     isp = next(f for f in posts[-1]["embeds"][0]["fields"] if "ISP" in f["name"])["value"]
