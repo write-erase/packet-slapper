@@ -175,13 +175,14 @@ def test_discord_embed_layout():
     s = ps._summarize_result(FAKE_RESULT, "UTC")
     e = ps._discord_embed(s)["embeds"][0]
     names = [f["name"] for f in e["fields"]]
-    assert names == ["\u2b07 Download", "\u2b06 Upload", "\u23f1 Ping", "\u3030 Jitter", "\U0001f4e6 Packet loss",
-                     "\u23f3 Loaded ping", "\U0001f6a6 Bufferbloat", "\U0001f4cd Server", "\U0001f310 ISP",
-                     "\U0001f517 Result"]
+    assert [n.replace("\u2002", " ") for n in names] == ["↓ Download", "↑ Upload", "◷ Ping", "∿ Jitter", "⊘ Packet loss",
+                     "⧖ Loaded ping", "≋ Bufferbloat", "⌖ Server", "⊕ ISP", "↗ Result"]
     inline = [f["inline"] for f in e["fields"]]
     assert inline == [True] * 6 + [False] * 4  # two rows of three, then full-width lines
-    assert e["fields"][6]["value"] == "**C** \u00b7 ping rises 111 ms under load"
-    assert all("\n" not in f["value"] for f in e["fields"][:6])  # one line each, so rows line up
+    assert e["fields"][6]["value"] == "\U0001f7e1 C \u00b7 ping rises 111 ms under load"
+    # one line each, so rows line up, then a blank line under each row of columns
+    assert all(f["value"].split("\n")[1:] == ["\u200b"] for f in e["fields"][:6])
+    assert all("\u200b" not in f["value"] for f in e["fields"][6:])  # full-width sections sit close
     server = e["fields"][7]["value"]
     assert server == "Example \u00b7 Chicago, IL, United States \u00b7 12.3 km\nspeed.example.net"
     assert "`" not in server  # plain host text wraps cleanly
@@ -195,4 +196,4 @@ def test_discord_embed_without_loaded_latency_or_link():
     r["upload"] = {"bandwidth": 1}
     e = ps._discord_embed(ps._summarize_result(r, "UTC"))["embeds"][0]
     names = [f["name"] for f in e["fields"]]
-    assert "\u23f3 Loaded ping" not in names and "\U0001f517 Result" not in names and "url" not in e
+    assert "\u29d6\u2002Loaded ping" not in names and "\u2197\u2002Result" not in names and "url" not in e

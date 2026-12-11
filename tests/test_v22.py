@@ -36,7 +36,7 @@ def test_grade_in_summary_popup_log_and_status_detail():
     assert s["bufferbloat_grade"] == "C" and s["bufferbloat_ms"] == 111.3
     assert "| Loaded 45/120 ms | Bloat C |" in ps._format_popup_message(s)
     assert "| Bufferbloat C (+111 ms) |" in ps._format_ui_message(s)
-    assert "> Bufferbloat: C (+111 ms)" in ps._format_discord_message(s)
+    assert "> Bufferbloat: 🟡 C (+111 ms)" in ps._format_discord_message(s)
 
 
 def test_grade_alert(env):
@@ -106,7 +106,7 @@ def test_status_and_result_show_recent_buffering(env, monkeypatch):
     assert out["result"]["buffering"] == "3× in the last hour (ESPN 2, CNN 1)"
     assert "| Buffering 3× in the last hour (ESPN 2, CNN 1)" in e.status(e.ps.Plugin())
     embed = e.ps._discord_embed(out["result"])["embeds"][0]
-    assert {"name": "\U0001f4fa Buffering", "value": "3× in the last hour (ESPN 2, CNN 1)", "inline": False} in embed["fields"]
+    assert {"name": "\u25d4\u2002Buffering", "value": "3× in the last hour (ESPN 2, CNN 1)", "inline": False} in embed["fields"]
 
 
 def test_status_says_when_there_was_no_buffering(env, monkeypatch):

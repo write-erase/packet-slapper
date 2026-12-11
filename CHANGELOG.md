@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A new look for Discord posts: they appear as Packet Slapper with its logo, and the result card uses a matching set of line symbols instead of emoji (↓ Download, ↑ Upload, ◷ Ping and so on). The bufferbloat grade gets a colored dot (green for A+ to B, yellow for C, red for D and F), and with your plan speeds filled in, each speed gets a bar showing its share of your plan. The footer shows the Packet Slapper version and the server, and Discord shows the test time in each reader's own timezone.
+- Corrected descriptions inside Dispatcharr: Status and Check active streams now describe everything they show, and the Speedtest server and bufferbloat help texts match how the plugin works.
+
 ## 2.4.0
 
 - New Find MTU button: finds the largest packet that gets through Dispatcharr's connection (through the VPN, if it uses one) with "don't fragment" pings, and compares it with the connection's MTU. If big packets are being dropped, it suggests an MTU a little below the limit (20 bytes, rounded down), such as WIREGUARD_MTU=1360 for Gluetun when 1380 gets through. Status shows the last result. No new permissions.
