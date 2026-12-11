@@ -34,6 +34,7 @@ Packet Slapper runs the official Ookla Speedtest CLI from inside Dispatcharr, so
 - **Testing on demand or on a schedule.** Run a test whenever you like, or schedule tests every few minutes or hours, or at set times. By default, scheduled tests are skipped while someone is watching or a recording is running.
 - **More than download and upload.** Each result also includes ping, jitter, packet loss, loaded ping, a bufferbloat grade from A+ to F, the server used and the exit IP.
 - **Results in context.** Each result is compared with your usual numbers and your internet plan, and shows Dispatcharr's own traffic and any recent buffering.
+- **The bigger picture.** A weekly summary in Discord, the time of day your connection is slowest, and a trend of recent tests in **Status**.
 - **Reliable alerts.** Alerts cover the VPN, speed, connection quality and buffering. By default, a scheduled test that trips an alert is repeated 5 minutes later, and the alert is sent only if the second test confirms it.
 - **Diagnostic tools.** **Find MTU** detects an MTU that is set too high, and **Find servers** lets you pin tests to a nearby server.
 - **Optional integrations.** Results can be posted to Discord and published as Prometheus metrics through the Dispatcharr Exporter.
@@ -124,7 +125,7 @@ A poor grade on an otherwise fast connection is a common cause of IPTV buffering
 
 ### Comparison with your usual numbers
 
-Packet Slapper keeps your most recent 100 results in its data folder. Once it has at least 5 successful tests from the last 7 days, it compares every new result with your usual numbers, which are the medians of those tests. When a new result is well outside that range, it says so, for example "⬆ 43% of usual" or "Ping 259 ms (usual 13)".
+Packet Slapper keeps your results from the last 15 days in its data folder. Once it has at least 5 successful tests from the last 7 days, it compares every new result with your usual numbers, which are the medians of those tests. When a new result is well outside that range, it says so, for example "⬆ 43% of usual" or "Ping 259 ms (usual 13)".
 
 Your usual numbers appear in Discord, in the log and in **Status**. The popup mentions them only when something is unusual.
 
@@ -141,6 +142,18 @@ If Dispatcharr is streaming while a test runs, the result shows how much data it
 Dispatcharr records an event each time a channel buffers. **Status** and each result show how often this happened in the last hour, for example "Buffering 3× in the last hour (ESPN 2, CNN 1)". If buffering coincides with a slow or bloated connection, the connection is the likely cause. If the connection looks fine, the provider is the more likely cause.
 
 Dispatcharr keeps only a limited number of recent events, set by its maximum system events setting. On a busy server, the count therefore covers only the events that are still stored.
+
+### When it's slowest
+
+Packet Slapper groups your tests from the last 14 days into four parts of the day: overnight, morning, afternoon and evening, in your timezone. When download or upload in one part of the day is at least 20% below the best part, **Status** and the weekly summary point it out, for example "↑ Upload is slowest in the evening (6 PM to midnight): 19 Mbps, against 36 Mbps overnight". A regular slowdown at the same time each day usually means something else is using the connection then, such as a backup, a cloud sync or other people streaming. Each part of the day needs at least 3 tests before it counts.
+
+### Trend in Status
+
+**Status** shows the last 24 successful tests as small bar charts, one for download and one for upload, for example "Last 24 tests ↓ ▇▇▇▇▆▇▇▇ ↑ ▇▇▇▂▂▂▇▇". A run of short bars shows a slowdown at a glance.
+
+### Weekly summary
+
+Turn on **Weekly summary** under **Discord** to get a post every Monday at 09:00 in your timezone, covering the week from Monday to Sunday. It shows the average, lowest and highest download, upload and ping, packet loss, how many tests ran, were skipped or failed, the alerts that were triggered, the change from the week before and the time of day your connection is slowest. If Dispatcharr isn't running at 09:00, the summary is posted as soon as it is.
 
 ## Alerts
 
@@ -179,11 +192,12 @@ Packet Slapper's actions are listed on its plugin page, each in its own box with
 | Action | Button | What it does |
 | --- | --- | --- |
 | **Run speedtest now** | **Run** | Runs a test and shows its progress. |
-| **Status** | **Show** | Shows the schedule, the next test, the last result, your usual numbers, the last MTU check, recent buffering, any pending recheck and any active alerts. |
+| **Status** | **Show** | Shows the schedule, the next test, the last result, your usual numbers, the trend of recent tests, the time of day your connection is slowest, the next weekly summary, the last MTU check, recent buffering, any pending recheck and any active alerts. |
 | **Check active streams** | **Check** | Shows whether anyone is watching or a DVR recording is running or about to start. These are the checks the scheduler makes before skipping a test. |
 | **Find servers** | **Find** | Lists the Ookla servers nearest to Dispatcharr's connection, so you can choose one to use for every test. |
 | **Find MTU** | **Find** | Checks whether large packets can pass through the connection, and recommends an MTU if they cannot. |
 | **Send test message** | **Send** | Posts a test message to your Discord webhook without running a test. |
+| **Reset usual numbers** | **Reset** | After you confirm, clears the saved results behind your usual numbers, the trend and the weekly summary. Use it after changing your plan, ISP or VPN provider. |
 
 ### Find servers
 
@@ -224,6 +238,7 @@ Every setting, grouped as on the settings page.
 | Discord message style | Embed | A colored embed card or plain text. |
 | Discord posts | Every result | Every result with alerts highlighted, or only alerts and recoveries. |
 | Include exit IP in Discord posts | Off | The exit IP is always shown in Dispatcharr. |
+| Weekly summary | Off | Posts a summary of the past week every Monday at 09:00 in your timezone. |
 
 ### Alerts settings
 
@@ -258,7 +273,7 @@ Every setting, grouped as on the settings page.
 
 If the Speedtest CLI is not installed yet, Packet Slapper downloads it from `install.speedtest.net` in the background shortly after Dispatcharr starts. It checks for a newer version at most once a day and test-runs each new version before switching to it. To stay on your current version, turn off **Keep the Speedtest CLI up to date**.
 
-The Speedtest CLI, your recent results and the last exit IP are stored in the data folder that Dispatcharr provides for the plugin, normally `/data/plugins/_data/packet-slapper`, so they are kept when the plugin is updated. When you uninstall the plugin, Dispatcharr asks whether to keep or delete this folder.
+The Speedtest CLI, your results from the last 15 days and the last exit IP are stored in the data folder that Dispatcharr provides for the plugin, normally `/data/plugins/_data/packet-slapper`, so they are kept when the plugin is updated. When you uninstall the plugin, Dispatcharr asks whether to keep or delete this folder.
 
 Packet Slapper accepts Ookla's license and GDPR terms on your behalf when it runs the Speedtest CLI. Ookla's terms and privacy policy therefore apply to every test, and results are sent to Ookla as they are for any speedtest.
 

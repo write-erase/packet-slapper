@@ -4,6 +4,11 @@
 
 - A new look for Discord posts: they appear as Packet Slapper with its logo, and the result card uses a matching set of line symbols instead of emoji (↓ Download, ↑ Upload, ◷ Ping and so on). The bufferbloat grade gets a colored dot (green for A+ to B, yellow for C, red for D and F), and with your plan speeds filled in, each speed gets a bar showing its share of your plan. The footer shows the Packet Slapper version and the server, and Discord shows the test time in each reader's own timezone.
 - Tidier action buttons in Dispatcharr: colored by what they do (green to run a test, blue to show information, purple for the diagnostic tools, gray for the Discord test), the same width, and in that order, with shorter descriptions. Status's button is now Show, and Send test message's is now Send.
+- New weekly summary in Discord (off by default; turn on Weekly summary under Discord): every Monday at 09:00 in your timezone, the past week's average, lowest and highest download, upload and ping, packet loss, tests run, skipped and failed, alerts, the change from the week before, and when your connection is slowest.
+- When it's slowest: Status and the weekly summary point out a time of day when download or upload is at least 20% below the best, such as "Upload is slowest in the evening (6 PM to midnight): 19 Mbps, against 36 Mbps overnight".
+- Status shows a trend of the last 24 tests as small bar charts for download and upload.
+- New Reset usual numbers button, with a confirmation, to start your usual numbers fresh after changing your plan, ISP or VPN provider.
+- Results are now kept for 15 days instead of the last 100 tests, so the weekly summary can compare with the week before.
 - Corrected descriptions inside Dispatcharr: Status and Check active streams now describe everything they show, and the Speedtest server and bufferbloat help texts match how the plugin works.
 
 ## 2.4.0

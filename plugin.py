@@ -132,7 +132,8 @@ _IP_MTU = getattr(socket, "IP_MTU", 14)
 # Recent results, so each test can be compared with your usual numbers. Kept in the data
 # folder (not Redis) so a restart doesn't wipe them.
 _HISTORY_FILE = "history.json"
-_HISTORY_MAX = 100              # about 4 days at one test an hour
+_HISTORY_KEEP = 15 * 86400      # long enough for last week's summary and the week before it
+_HISTORY_MAX = 5000             # 15 days at one test every 5 minutes
 _USUAL_WINDOW = 7 * 86400       # "usual" = the median of good tests from the last 7 days
 _USUAL_MIN_TESTS = 5            # fewer than this and there's no "usual" yet
 _USUAL_SPEED_SHARE = 0.6        # download/upload below 60% of usual is unusual
@@ -900,7 +901,8 @@ def _add_to_history(entry, logger):
     path = _history_path()
     tmp = f"{path}.new.{os.getpid()}"
     with _history_lock:
-        history = (_load_history() + [entry])[-_HISTORY_MAX:]
+        cutoff = time.time() - _HISTORY_KEEP
+        history = [h for h in _load_history() + [entry] if h["at"] >= cutoff][-_HISTORY_MAX:]
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(tmp, "w", encoding="utf-8") as fh:
@@ -936,7 +938,7 @@ def _usual(history, now=None):
         return None
     return {
         "tests": len(good),
-        "failed": len(recent) - len(good),
+        "failed": sum(1 for h in recent if h.get("ok") is False),
         "download": _median(h.get("down") for h in good),
         "upload": _median(h.get("up") for h in good),
         "ping": _median(h.get("ping") for h in good),
@@ -1001,14 +1003,39 @@ def _fmt_plan_share(s):
 
 def _note_usual(summary, logger):
     """Add summary["usual"] (your usual numbers, from before this test) and
-    summary["vs_usual"] (what's far off them), then add this test to the history."""
+    summary["vs_usual"] (what's far off them). The test joins the history once its
+    alerts are known."""
     usual = _usual(_load_history())
     if usual:
         summary["usual"] = usual
         unusual = _compare_with_usual(summary, usual)
         if unusual:
             summary["vs_usual"] = [list(u) for u in unusual]
-    _add_to_history(_history_entry(summary), logger)
+
+
+def _note_skip(logger):
+    """A scheduled test skipped because someone was watching, for the weekly summary."""
+    _add_to_history({"at": time.time(), "skipped": True}, logger)
+
+
+def _reset_history(logger):
+    """The Reset usual numbers action: an empty history, so the usual numbers and the
+    weekly summary start again from the next test."""
+    path = _history_path()
+    tmp = f"{path}.new.{os.getpid()}"
+    with _history_lock:
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump([], fh)
+            os.replace(tmp, path)
+        except OSError as exc:
+            logger.error(f"Packet Slapper: could not reset the saved results: {exc}")
+            return {"status": "error", "message": f"Couldn't reset the saved results: {exc}"}
+    logger.info("Packet Slapper: saved results reset; usual numbers start again")
+    return {"status": "ok", "message": (
+        f"Usual numbers reset. They start again after {_USUAL_MIN_TESTS} new tests, and the "
+        f"weekly summary covers tests from now on.")}
 
 
 def _is_local_ip(raw):
@@ -1091,6 +1118,327 @@ def _fmt_traffic(t, short=False):
     parts = ([f"\u2b07 {down:g} Mbps from providers"] if down >= _TRAFFIC_MIN_MBPS else []) + \
             ([f"\u2b06 {up:g} Mbps to remote viewers"] if up >= _TRAFFIC_MIN_MBPS else [])
     return " \u00b7 ".join(parts)
+
+
+# When is it slow? Results grouped into four parts of the day, in your timezone.
+_DAY_PARTS = (  # (first hour, "slowest ..." wording, its hours)
+    (0, "overnight", "midnight to 6 AM"),
+    (6, "in the morning", "6 AM to noon"),
+    (12, "in the afternoon", "noon to 6 PM"),
+    (18, "in the evening", "6 PM to midnight"),
+)
+_SLOW_SHARE = 0.8         # a part of the day this far below the best one counts as slow
+_SLOW_MIN_TESTS = 3       # tests needed in a part of the day before it counts
+_SLOW_WINDOW = 14 * 86400
+_SPARK = "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588"
+_TREND_TESTS = 24
+
+
+def _day_part(epoch, tz):
+    hour = datetime.fromtimestamp(epoch, tz).hour
+    return [part for part in _DAY_PARTS if part[0] <= hour][-1]
+
+
+def _slow_times(history, tz, start=None, end=None):
+    """Where download or upload is clearly slower at one time of day than another:
+    [{"key", "slow": (part, avg), "best": (part, avg)}], [] when no time stands out,
+    or None when there aren't enough tests in at least two parts of the day yet."""
+    end = end or time.time()
+    start = start if start is not None else end - _SLOW_WINDOW
+    good = [h for h in history if h.get("ok") and start <= h["at"] < end]
+    by_part = {}
+    for h in good:
+        by_part.setdefault(_day_part(h["at"], tz), []).append(h)
+    parts = {p: hs for p, hs in by_part.items() if len(hs) >= _SLOW_MIN_TESTS}
+    if len(parts) < 2:
+        return None
+    found = []
+    for key in ("down", "up"):
+        avgs = {}
+        for part, hs in parts.items():
+            values = [h[key] for h in hs if isinstance(h.get(key), (int, float))]
+            if len(values) >= _SLOW_MIN_TESTS:
+                avgs[part] = sum(values) / len(values)
+        if len(avgs) < 2:
+            continue
+        slow = min(avgs, key=avgs.get)
+        best = max(avgs, key=avgs.get)
+        if avgs[best] > 0 and avgs[slow] < avgs[best] * _SLOW_SHARE:
+            found.append({"key": key, "slow": (slow, avgs[slow]), "best": (best, avgs[best])})
+    return found
+
+
+def _fmt_slow(item):
+    """'↑ Upload is slowest in the evening (6 PM to midnight): 19 Mbps, against 36 Mbps overnight'"""
+    arrow, name = ("\u2193", "Download") if item["key"] == "down" else ("\u2191", "Upload")
+    (_, where, hours), slow = item["slow"]
+    (_, best_where, _), best = item["best"]
+    return f"{arrow} {name} is slowest {where} ({hours}): {slow:.0f} Mbps, against {best:.0f} Mbps {best_where}"
+
+
+def _sparkline(values):
+    """'▇▇▆▇▂▂▇' from 0 up to the highest value, so a dip shows as a short bar."""
+    top = max(values) if values else 0
+    if top <= 0:
+        return ""
+    return "".join(_SPARK[min(7, int(v / top * 7 + 0.5))] for v in values)
+
+
+def _trend_text(history):
+    """'Last 24 tests ↓ ▇▇▇▆ ↑ ▇▇▂▂', or None with fewer than 4 good tests."""
+    good = [h for h in history if h.get("ok")][-_TREND_TESTS:]
+    downs = [h["down"] for h in good if isinstance(h.get("down"), (int, float))]
+    ups = [h["up"] for h in good if isinstance(h.get("up"), (int, float))]
+    if len(downs) < 4 or len(ups) < 4:
+        return None
+    return f"Last {len(good)} tests \u2193 {_sparkline(downs)} \u2191 {_sparkline(ups)}"
+
+
+# Weekly summary: posted on Monday morning, about the Monday-to-Sunday week before.
+_WEEKLY_HOUR = 9
+_WEEKLY_SENT_KEY = "packet_slapper:weekly_sent"
+_WEEKLY_TRY_KEY = "packet_slapper:weekly_try"
+_WEEKLY_SENT_FILE = "weekly_sent"
+_WEEKLY_RETRY_SECONDS = 3600     # a failed post is tried again at most once an hour
+_local_weekly = {}
+
+
+def _week_start(epoch, tz):
+    """Midnight on the Monday of the week holding `epoch`, in tz."""
+    from datetime import timedelta
+    local = datetime.fromtimestamp(epoch, tz)
+    return (local - timedelta(days=local.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _week_stats(history, start, end):
+    """Numbers for the tests in [start, end), epoch seconds."""
+    period = [h for h in history if start <= h["at"] < end]
+    good = [h for h in period if h.get("ok")]
+    stats = {"tests": len(good), "skipped": sum(1 for h in period if h.get("skipped")),
+             "failed": sum(1 for h in period if h.get("ok") is False)}
+    for key in ("down", "up", "ping", "loss"):
+        values = [h[key] for h in good if isinstance(h.get(key), (int, float))]
+        if values:
+            stats[key] = {"avg": sum(values) / len(values), "low": min(values), "high": max(values)}
+    alerted = [h for h in period if h.get("alerts")]
+    names = {}
+    for h in alerted:
+        for name in h["alerts"]:
+            names[name] = names.get(name, 0) + 1
+    stats["alert_tests"] = len(alerted)
+    stats["alert_names"] = sorted(names.items(), key=lambda kv: -kv[1])
+    return stats
+
+
+def _pct_change(new, old):
+    return round(100 * (new - old) / old) if old else None
+
+
+def _weekly_summary(history, tz, week_start):
+    """Everything the weekly post shows, for the week starting at week_start (a datetime)."""
+    from datetime import timedelta
+    start = week_start.timestamp()
+    end = (week_start + timedelta(days=7)).timestamp()
+    before = (week_start - timedelta(days=7)).timestamp()
+    this, prev = _week_stats(history, start, end), _week_stats(history, before, start)
+    change = None
+    if this.get("down") and prev.get("down"):
+        change = {"down": _pct_change(this["down"]["avg"], prev["down"]["avg"]),
+                  "up": _pct_change(this["up"]["avg"], prev["up"]["avg"]) if this.get("up") and prev.get("up") else None,
+                  "ping": (this["ping"]["avg"] - prev["ping"]["avg"]) if this.get("ping") and prev.get("ping") else None}
+    last_day = week_start + timedelta(days=6)
+    return {"this": this, "change": change, "slow": _slow_times(history, tz, before, end),
+            "start_label": f"{week_start.strftime('%a %b')} {week_start.day}",
+            "end_label": f"{last_day.strftime('%a %b')} {last_day.day}",
+            "week_label": f"{week_start.strftime('%b')} {week_start.day}"}
+
+
+def _fmt_change(change):
+    """'↓ −1% · ↑ −48% · ping +2 ms'"""
+    def signed(v, unit):
+        if round(v) == 0:
+            return "\u00b10" + unit
+        sign = "+" if v > 0 else "\u2212"
+        return f"{sign}{abs(round(v))}{unit}"
+    parts = []
+    if change.get("down") is not None:
+        parts.append(f"\u2193 {signed(change['down'], '%')}")
+    if change.get("up") is not None:
+        parts.append(f"\u2191 {signed(change['up'], '%')}")
+    if change.get("ping") is not None:
+        parts.append(f"ping {signed(change['ping'], ' ms')}")
+    return " \u00b7 ".join(parts)
+
+
+_ALERT_WORDS = (  # an alert's short form, as saved in the history, spelled out for the weekly summary
+    (r"^[\u2b07\u2193]<(.+)$", "download below {} Mbps"),
+    (r"^[\u2b06\u2191]<(.+)$", "upload below {} Mbps"),
+    (r"^Loss>(.+)%$", "packet loss above {}%"),
+    (r"^Loaded>(.+)ms$", "loaded ping above {} ms"),
+    (r"^Bloat (.+)$", "bufferbloat grade {}"),
+)
+
+
+def _readable_alert(short):
+    """'⬆<30' -> 'upload below 30 Mbps'. Anything else is shown as it is."""
+    import re
+    for pattern, words in _ALERT_WORDS:
+        match = re.match(pattern, short)
+        if match:
+            return words.format(match.group(1))
+    return short
+
+
+def _weekly_payload(w, style, plan=None):
+    """The weekly summary post, in the same style as a result card."""
+    t = w["this"]
+    period = f"{w['start_label']} to {w['end_label']}"
+    if not t["tests"] and not t["failed"]:
+        text = "No tests ran last week."
+        if style == "plain":
+            return f"**Weekly summary** ({period})\n{text}"
+        return {"embeds": [{"title": "Weekly summary", "description": f"{period}\n{text}", "color": 0x3498DB,
+                            "footer": {"text": f"Week of {w['week_label']}"}}]}
+
+    def speed(key, plan_key):
+        v = t.get(key)
+        if not v:
+            return "No results"
+        text = f"avg {v['avg']:.0f} Mbps\nlow {v['low']:.0f} \u00b7 high {v['high']:.0f}"
+        pct = _pct_of_plan(v["avg"], (plan or {}).get(plan_key))
+        if pct is not None:
+            text += f"\n{_plan_bar(pct)}\n{pct}% of plan"
+        return text
+    ping = t.get("ping")
+    loss = t.get("loss")
+    tests = f"{t['tests']} run"
+    extra = [f"{t['skipped']} skipped" if t["skipped"] else "", f"{t['failed']} failed" if t["failed"] else ""]
+    extra = " \u00b7 ".join(x for x in extra if x)
+    alerts = "None"
+    if t["alert_tests"]:
+        names = ", ".join(f"{_readable_alert(n)} \u00d7{c}" for n, c in t["alert_names"][:3])
+        alerts = f"{t['alert_tests']} test{'s' if t['alert_tests'] != 1 else ''}\n{names}"
+    change = _fmt_change(w["change"]) if w["change"] else "No tests the week before"
+    if w["slow"] is None:
+        slow = None
+    else:
+        slow = "\n".join(_fmt_slow(i) for i in w["slow"]) or "No time of day stands out"
+
+    if style == "plain":
+        lines = [f"**Weekly summary** ({period})",
+                 f"> Download: {speed('down', 'download').replace(chr(10), ' · ')}",
+                 f"> Upload: {speed('up', 'upload').replace(chr(10), ' · ')}"]
+        if ping:
+            lines.append(f"> Ping: avg {ping['avg']:.1f} ms (low {ping['low']:.0f}, high {ping['high']:.0f})")
+        if loss:
+            lines.append(f"> Packet loss: avg {loss['avg']:.1f}%")
+        lines.append(f"> Tests: {tests}" + (f" ({extra})" if extra else ""))
+        lines.append(f"> Alerts: {alerts.replace(chr(10), ': ')}")
+        lines.append(f"> Compared with the week before: {change}")
+        if slow:
+            lines.append(f"> When it's slowest: {slow.replace(chr(10), '; ')}")
+        return _clip("\n".join(lines), 1990)
+
+    fields = [
+        {"name": _label("download", "Download"), "value": speed("down", "download"), "inline": True},
+        {"name": _label("upload", "Upload"), "value": speed("up", "upload"), "inline": True},
+        {"name": _label("ping", "Ping"),
+         "value": f"avg {ping['avg']:.1f} ms\nlow {ping['low']:.0f} \u00b7 high {ping['high']:.0f}" if ping else "No results",
+         "inline": True},
+        {"name": _label("loss", "Packet loss"), "value": f"avg {loss['avg']:.1f}%" if loss else "Not reported", "inline": True},
+        {"name": _label("tests", "Tests"), "value": tests + (f"\n{extra}" if extra else ""), "inline": True},
+        {"name": _label("alerts", "Alerts"), "value": _clip(alerts, 300), "inline": True},
+    ]
+    for field in fields:
+        field["value"] += "\n\u200b"
+    fields.append({"name": _label("usual", "Compared with the week before"), "value": change, "inline": False})
+    if slow:
+        fields.append({"name": _label("slowest", "When it's slowest"), "value": _clip(slow, 900), "inline": False})
+    return {"embeds": [{"title": "Weekly summary", "description": period, "color": 0x3498DB, "fields": fields,
+                        "footer": {"text": f"Week of {w['week_label']}"}}]}
+
+
+def _weekly_sent_path():
+    return os.path.join(PLUGIN_DATA_DIR, _WEEKLY_SENT_FILE)
+
+
+def _weekly_sent(client):
+    """The Monday (YYYY-MM-DD) of the last week whose summary was posted."""
+    if client is not None:
+        try:
+            value = _s(client.get(_WEEKLY_SENT_KEY))
+            if value:
+                return value
+        except Exception:
+            pass
+    try:
+        with open(_weekly_sent_path(), encoding="utf-8") as fh:
+            return fh.read().strip() or None
+    except OSError:
+        return _local_weekly.get("sent")
+
+
+def _mark_weekly_sent(client, marker, logger):
+    _local_weekly["sent"] = marker
+    if client is not None:
+        try:
+            client.set(_WEEKLY_SENT_KEY, marker)
+        except Exception:
+            pass
+    path = _weekly_sent_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(f"{path}.new", "w", encoding="utf-8") as fh:
+            fh.write(marker)
+        os.replace(f"{path}.new", path)
+    except OSError:
+        logger.debug("Packet Slapper: could not save the weekly summary marker", exc_info=True)
+
+
+def _next_weekly(settings, now=None):
+    """When the next weekly summary is due (a datetime in the display timezone)."""
+    from datetime import timedelta
+    tz = _tz(settings)
+    now = now or time.time()
+    due = _week_start(now, tz) + timedelta(hours=_WEEKLY_HOUR)
+    return due if due.timestamp() > now else due + timedelta(days=7)
+
+
+def _weekly_tick(settings, logger, client, now=None):
+    """Post last week's summary once it's due: Monday from 09:00, once per week. Returns
+    True when it posted. A failed post is tried again at most once an hour."""
+    from datetime import timedelta
+    if not settings.get("weekly_summary", False):
+        return False
+    webhook_url = str(settings.get("discord_webhook_url") or "").strip()
+    if not webhook_url:
+        return False
+    tz = _tz(settings)
+    now = now or time.time()
+    this_week = _week_start(now, tz)
+    if now < (this_week + timedelta(hours=_WEEKLY_HOUR)).timestamp():
+        return False
+    last_week = this_week - timedelta(days=7)
+    marker = last_week.date().isoformat()
+    if _weekly_sent(client) == marker:
+        return False
+    if client is not None:
+        try:
+            if not client.set(_WEEKLY_TRY_KEY, marker, nx=True, ex=_WEEKLY_RETRY_SECONDS):
+                return False  # tried within the hour, or another process is posting it
+        except Exception:
+            pass
+    elif now - _local_weekly.get("tried", 0) < _WEEKLY_RETRY_SECONDS:
+        return False
+    _local_weekly["tried"] = now
+    summary = _weekly_summary(_load_history(), tz, last_week)
+    payload = _weekly_payload(summary, _discord_style(settings), _plan(settings, logger))
+    if _post_to_discord(webhook_url, payload, logger) is True:
+        _mark_weekly_sent(client, marker, logger)
+        logger.info(f"Packet Slapper: posted the weekly summary for the week of {summary['week_label']}")
+        return True
+    logger.warning("Packet Slapper: couldn't post the weekly summary; trying again within the hour")
+    return False
 
 
 def _get_recheck(logger):
@@ -1256,7 +1604,7 @@ _SYM = {
     "download": "\u2193", "upload": "\u2191", "ping": "\u25f7", "jitter": "\u223f",
     "loss": "\u2298", "loaded": "\u29d6", "bloat": "\u224b", "server": "\u2316",
     "isp": "\u2295", "new_ip": "\u21bb", "buffering": "\u25d4", "traffic": "\u21f5",
-    "usual": "\u25a4", "result": "\u2197",
+    "usual": "\u25a4", "result": "\u2197", "tests": "\u2261", "alerts": "\u25ce", "slowest": "\u2299",
 }
 # Discord turns these into colored emoji; in posts they become plain arrows like the rest.
 _DISCORD_ARROWS = str.maketrans({"\u2b07": "\u2193", "\u2b06": "\u2191"})
@@ -2000,6 +2348,7 @@ def _execute_run(settings, logger, manual=False, progress=None):
         logger.info("Packet Slapper: skipping scheduled run, active streams detected")
         if prometheus:
             _publish_skip(logger)
+        _note_skip(logger)
         if _get_recheck(logger):
             _set_recheck(logger, None)
             logger.info("Packet Slapper: recheck skipped (someone is watching); the alert was not sent")
@@ -2073,6 +2422,7 @@ def _execute_run(settings, logger, manual=False, progress=None):
     ui_message = (_format_popup_message(summary) + _alert_popup_suffix(alerts, cleared)
                   + recheck_note + watching_note)
     alert_names = [name for name, _ in alerts.values()]
+    _add_to_history(dict(_history_entry(summary), alerts=alert_names) if alert_names else _history_entry(summary), logger)
 
     if _discord_post_mode(settings) == "every":
         post = True
@@ -2559,6 +2909,7 @@ def _scheduled_run(sched, client, settings, logger, recheck=False):
         logger.info("Packet Slapper: skipping scheduled run, active streams detected")
         if settings.get("prometheus_enabled", False):
             _publish_skip(logger)
+        _note_skip(logger)
         _record_last_run(logger, {"status": "skipped"}, manual=False)
         if recheck:
             _set_recheck(logger, None)
@@ -2761,6 +3112,7 @@ class _Scheduler:
                     if time.time() - last_buffering_check >= _BUFFERING_CHECK_SECONDS:
                         last_buffering_check = time.time()
                         _check_buffering_alert(settings, logger, client)
+                        _weekly_tick(settings, logger, client)
 
                     if not prewarmed:
                         prewarmed = True
@@ -2918,6 +3270,17 @@ def _describe_scheduler(settings, logger):
     else:
         good = sum(1 for h in _load_history() if h.get("ok") and time.time() - h["at"] <= _USUAL_WINDOW)
         parts.append(f"Usual numbers after {_USUAL_MIN_TESTS} tests ({good} so far)")
+
+    history = _load_history()
+    trend = _trend_text(history)
+    if trend:
+        parts.append(trend)
+    slow = _slow_times(history, _tz(settings))
+    if slow is not None:
+        parts.append("; ".join(_fmt_slow(i) for i in slow) if slow else "No time of day stands out")
+    if settings.get("weekly_summary", False):
+        due = _next_weekly(settings)
+        parts.append(f"Weekly summary {due.strftime('%a %b')} {due.day} {due.strftime('%H:%M')}")
 
     mtu = _load_mtu(logger)
     if mtu:
@@ -3206,6 +3569,9 @@ class Plugin:
 
         if action == "find_servers":
             return _describe_servers(settings, logger)
+
+        if action == "reset_history":
+            return _reset_history(logger)
 
         if action == "find_mtu":
             progress = context.get("report_progress") or (lambda percent, message=None: None)
