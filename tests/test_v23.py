@@ -98,7 +98,8 @@ def test_failed_tests_count_in_status_but_not_in_usual(ps, monkeypatch):
     assert "Usual ⬇ 912 · ⬆ 42 Mbps · ping 9 ms (5 tests in 7 days, 1 failed)" in ps.status(ps.ps.Plugin())
 
 
-def test_history_survives_a_restart_and_is_capped(ps):
+def test_history_survives_a_restart_and_is_capped(ps, monkeypatch):
+    monkeypatch.setattr(ps.ps, "_HISTORY_MAX", 100)  # the real cap is 5000; 100 keeps the test quick
     for _ in range(ps.ps._HISTORY_MAX + 5):
         ps.ps._add_to_history({"at": time.time(), "ok": True, "down": 900, "up": 40, "ping": 10, "loss": 0}, ps.logger)
     ps.redis.d.clear()  # Redis starts empty after a restart; history is in the data folder
@@ -384,3 +385,10 @@ def test_history_entries_with_bad_timestamps_are_ignored(ps):
         json.dump([{"at": "yesterday", "ok": True}, {"at": True, "ok": True}, "junk", {"ok": True}], fh)
     out, _ = ps.test()
     assert out["status"] == "ok" and "Usual numbers after 5 tests (1 so far)" in ps.status(ps.ps.Plugin())
+
+
+def test_history_drops_tests_older_than_15_days(ps):
+    old = time.time() - 16 * 86400
+    ps.ps._add_to_history({"at": old, "ok": True, "down": 1, "up": 1, "ping": 1, "loss": 0}, ps.logger)
+    ps.ps._add_to_history({"at": time.time(), "ok": True, "down": 2, "up": 2, "ping": 2, "loss": 0}, ps.logger)
+    assert [h["down"] for h in ps.ps._load_history()] == [2]

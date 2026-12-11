@@ -383,6 +383,14 @@
       "section": "sec_discord"
     },
     {
+      "id": "weekly_summary",
+      "label": "Weekly summary",
+      "type": "boolean",
+      "default": false,
+      "help_text": "Posts a summary of the past week to Discord every Monday at 09:00 in your timezone: averages, lows and highs, skipped and failed tests, alerts, the change from the week before, and the time of day your connection is slowest.",
+      "section": "sec_discord"
+    },
+    {
       "id": "sec_alerts",
       "label": "Alerts",
       "type": "section",
@@ -598,6 +606,18 @@
       "button_label": "  Send  ",
       "button_variant": "light",
       "button_color": "gray"
+    },
+    {
+      "id": "reset_history",
+      "label": "Reset usual numbers",
+      "description": "Clears the saved results behind your usual numbers, the trend and the weekly summary. Use it after changing your plan, ISP or VPN provider.",
+      "button_label": " Reset ",
+      "button_variant": "light",
+      "button_color": "red",
+      "confirm": {
+        "title": "Reset usual numbers?",
+        "message": "This deletes Packet Slapper's saved results. Your usual numbers start again after 5 new tests, and the trend and weekly summary only include tests from now on. Dispatcharr's run history isn't affected."
+      }
     }
   ]
 }
