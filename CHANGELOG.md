@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.6.0
 
 - Room for: each result, Status, the weekly summary and the monthly report estimate how many streams the connection can carry, for example "↑ 4 remote viewers · ↓ 91 provider streams at 8 Mbps each, keeping 20% spare". New Stream bitrate (Mbps) setting under Alerts (8 by default; 0 hides it).
 - Outages (off by default; turn on Alert: outages under Alerts): every minute Packet Slapper makes a quick connection to 1.1.1.1, 8.8.8.8 and 9.9.9.9 (no test traffic). When none answer for 2 minutes, it records an outage, skips scheduled tests until the connection is back, and then posts "Connection is back" to Discord with how long it was down. Status, the weekly summary and the monthly report show outages.
