@@ -1428,8 +1428,7 @@ def _weekly_tick(settings, logger, client, now=None):
     from datetime import timedelta
     if not settings.get("weekly_summary", False):
         return False
-    webhook_url = str(settings.get("discord_webhook_url") or "").strip()
-    if not webhook_url:
+    if not _anywhere_to_post(settings):
         return False
     tz = _tz(settings)
     now = now or time.time()
@@ -1451,7 +1450,8 @@ def _weekly_tick(settings, logger, client, now=None):
     _local_weekly["tried"] = now
     summary = _weekly_summary(_load_history(), tz, last_week)
     payload = _weekly_payload(summary, _discord_style(settings), _plan(settings, logger), settings)
-    if _send(settings, payload, logger) is True:
+    text = _weekly_payload(summary, "plain", _plan(settings, logger), settings)
+    if _post_everywhere(settings, payload, logger, "weekly_summary", text, summary):
         _mark_weekly_sent(client, marker, logger)
         logger.info(f"Packet Slapper: posted the weekly summary for the week of {summary['week_label']}")
         return True
@@ -1811,6 +1811,8 @@ def _outage_tick(settings, logger, online=None, now=None):
     else:
         payload = {"embeds": [{"title": "\u2705 Connection is back", "description": text, "color": 0x2ECC71}]}
     _send(settings, payload, logger, alert=True, held=[{"kind": "outage", "text": text}])
+    _notify_json(settings, "outage", logger, text=f"Connection is back. {text}",
+                 data=dict(outage, seconds=round(outage["end"] - outage["start"])))
     return outage
 
 
@@ -2044,7 +2046,7 @@ def _monthly_tick(settings, logger, client, now=None):
     from datetime import timedelta
     if not settings.get("monthly_report", False):
         return False
-    if not str(settings.get("discord_webhook_url") or "").strip():
+    if not _anywhere_to_post(settings):
         return False
     tz = _tz(settings)
     now = now or time.time()
@@ -2059,7 +2061,8 @@ def _monthly_tick(settings, logger, client, now=None):
         return False
     summary = _monthly_summary(_read_json_file(_DAILY_FILE, {}), _load_outages(), last_month)
     payload = _monthly_payload(summary, _discord_style(settings), settings, logger)
-    if _send(settings, payload, logger) is True:
+    text = _monthly_payload(summary, "plain", settings, logger)
+    if _post_everywhere(settings, payload, logger, "monthly_report", text, summary):
         _mark_sent(client, _MONTHLY_SENT_KEY, _MONTHLY_SENT_FILE, _local_monthly, marker, logger)
         logger.info(f"Packet Slapper: posted the monthly report for {summary['label']}")
         return True
@@ -2430,6 +2433,114 @@ def _post_to_discord(webhook_url, payload, logger, silent=False):
         return False
 
 
+# JSON webhook: every event as JSON, for Home Assistant, n8n and similar tools. It gets every
+# result whatever 'Discord posts' says, and nothing is held back in quiet hours: the body says
+# whether it's quiet hours, so the automation can decide.
+_JSON_TIMEOUT = 10
+_JSON_PRIVATE = ("exit_ip", "exit_ip_was")
+
+
+def _json_webhook_url(settings):
+    return str(settings.get("json_webhook_url") or "").strip()
+
+
+def _strip_md(text):
+    """Discord's plain-text formatting removed: '**bold**', '> ' quotes, `code` and <links>."""
+    import re
+    lines = []
+    for line in str(text).split("\n"):
+        line = line[2:] if line.startswith("> ") else line
+        line = re.sub(r"<(https?://[^>]+)>", r"\1", line.replace("**", "").replace("`", ""))
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _post_json(url, body, logger, secret=""):
+    """POST body as JSON. Returns True if it was accepted, False if not, None without a URL."""
+    if not url:
+        return None
+    if not url.lower().startswith(("http://", "https://")):
+        logger.error("Packet Slapper: the JSON webhook URL must start with http:// or https://")
+        return False
+    headers = {"Content-Type": "application/json", "User-Agent": _user_agent()}
+    if secret:
+        headers["Authorization"] = f"Bearer {secret}"
+    req = urllib.request.Request(url, data=json.dumps(body, default=str).encode("utf-8"),
+                                 headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=_JSON_TIMEOUT):  # noqa: S310 - user-supplied webhook, by design
+            pass
+        return True
+    except urllib.error.HTTPError as exc:
+        logger.error(f"Packet Slapper: the JSON webhook rejected the post (HTTP {exc.code})")
+        return False
+    except Exception as exc:
+        logger.error(f"Packet Slapper: failed to post to the JSON webhook: {exc}")
+        return False
+
+
+def _alert_list(alerts):
+    return [{"code": code, "short": short, "detail": detail} for code, (short, detail) in (alerts or {}).items()]
+
+
+def _notify_json(settings, event, logger, text="", data=None, alerts=None, cleared=None):
+    """Send one event to the JSON webhook, if one is set. Returns what _post_json does."""
+    url = _json_webhook_url(settings)
+    if not url:
+        return None
+    data = json.loads(json.dumps(data or {}, default=str))
+    if not _discord_include_ip(settings):
+        for key in _JSON_PRIVATE:
+            data.pop(key, None)
+    body = {
+        "source": "packet_slapper",
+        "version": _MANIFEST.get("version", ""),
+        "event": event,
+        "time": datetime.now(timezone.utc).isoformat(),
+        "quiet_hours": _in_quiet(settings),
+        "text": _strip_md(text),
+        "alerts": _alert_list(alerts),
+        "cleared": _alert_list(cleared),
+        "data": data,
+    }
+    return _post_json(url, body, logger, str(settings.get("json_webhook_secret") or "").strip())
+
+
+def _send_test_messages(settings, logger):
+    """The Send test message button: a test post to Discord and to the JSON webhook."""
+    webhook_url = settings.get("discord_webhook_url", "")
+    discord = _post_to_discord(webhook_url, _discord_test_payload(_discord_style(settings)), logger)
+    sent = _notify_json(settings, "test_message", logger, text="Packet Slapper: test message.")
+    if discord is None and sent is None:
+        return {"status": "ok", "message": "No Discord or JSON webhook set. They're optional; results still show in Dispatcharr."}
+    if sent is None:
+        if discord:
+            return {"status": "ok", "message": "Test message sent to Discord"}
+        return {"status": "error", "message": "Discord post failed (check the webhook URL; see the Dispatcharr log)"}
+    if discord is None:
+        if sent:
+            return {"status": "ok", "message": "Test message sent to the JSON webhook"}
+        return {"status": "error", "message": "JSON webhook post failed (check the URL; see the Dispatcharr log)"}
+    if discord and sent:
+        return {"status": "ok", "message": "Test message sent to Discord and the JSON webhook"}
+    if discord or sent:
+        good, bad = ("Discord", "the JSON webhook") if discord else ("the JSON webhook", "Discord")
+        return {"status": "partial", "message": f"Test message sent to {good}; {bad} failed (see the Dispatcharr log)"}
+    return {"status": "error", "message": "Discord and JSON webhook posts failed (see the Dispatcharr log)"}
+
+
+def _anywhere_to_post(settings):
+    return bool(str(settings.get("discord_webhook_url") or "").strip() or _json_webhook_url(settings))
+
+
+def _post_everywhere(settings, payload, logger, event, text, data):
+    """A summary to Discord and the JSON webhook. True when it reached Discord, or the JSON
+    webhook when there's no Discord webhook, so a retry never posts to Discord twice."""
+    discord = _send(settings, payload, logger)
+    sent = _notify_json(settings, event, logger, text=text, data=data)
+    return discord is True or (discord is None and sent is True)
+
+
 def _get_redis_client(logger):
     """Dispatcharr's shared Redis client, or None if it isn't available."""
     try:
@@ -2618,6 +2729,9 @@ def _check_buffering_alert(settings, logger, client):
             "color": 0xF39C12,
         }]}
     _send(settings, payload, logger, alert=True, held=[{"kind": "event", "text": f"Buffering in Dispatcharr: {what}"}])
+    _notify_json(settings, "buffering", logger, text=f"Buffering in Dispatcharr: {what}\n{test}",
+                 data={"count": total, "channels": [{"name": n, "count": c} for n, c in channels],
+                       "limit": limit, "last_test": last or None})
     return True
 
 
@@ -3036,6 +3150,8 @@ def _execute_run(settings, logger, manual=False, progress=None):
             held = [] if "failed" in previous_alerts else [{"kind": "alert", "codes": ["failed"], "text": alerts["failed"][1]}]
             _send(settings, _discord_error_payload(str(exc), style), logger, alert=True, manual=manual, held=held)
         _save_alert_state(logger, alerts, previous)
+        _notify_json(settings, "test_failed", logger, text=f"Speedtest failed: {_clip(str(exc), 1900)}",
+                     data={"error": str(exc), "manual": manual}, alerts=alerts)
         if prometheus:
             _publish_metrics(logger, ok=False)
         return {"status": "error", "message": f"\u274c Speedtest failed: {exc}"}
@@ -3076,6 +3192,9 @@ def _execute_run(settings, logger, manual=False, progress=None):
         posted = _send(settings, _alert_payload(payload, alerts, cleared, style, notes), logger,
                        alert=bool(alerts or cleared), manual=manual, held=held, cleared=cleared)
     _save_alert_state(logger, alerts, previous)
+    plain = _format_discord_message(summary, _discord_include_ip(settings))
+    _notify_json(settings, "result", logger, text=_alert_payload(plain, alerts, cleared, "plain", notes),
+                 data=dict(summary, manual=manual), alerts=alerts, cleared=cleared)
     if posted == "held":
         ui_message += " | Discord: held for the morning (quiet hours)"
     elif posted is True:
@@ -4245,12 +4364,6 @@ class Plugin:
             return _run_find_mtu(settings, logger, progress)
 
         if action == "test_webhook":
-            webhook_url = settings.get("discord_webhook_url", "")
-            posted = _post_to_discord(webhook_url, _discord_test_payload(_discord_style(settings)), logger)
-            if posted is None:
-                return {"status": "ok", "message": "No Discord webhook set. It's optional; results still show in Dispatcharr."}
-            if posted:
-                return {"status": "ok", "message": "Test message sent to Discord"}
-            return {"status": "error", "message": "Discord post failed (check the webhook URL; see the Dispatcharr log)"}
+            return _send_test_messages(settings, logger)
 
         return {"status": "error", "message": f"Unknown action: {action}"}

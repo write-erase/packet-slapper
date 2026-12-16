@@ -6,6 +6,7 @@
 - Outages (off by default; turn on Alert: outages under Alerts): every minute Packet Slapper makes a quick connection to 1.1.1.1, 8.8.8.8 and 9.9.9.9 (no test traffic). When none answer for 2 minutes, it records an outage, skips scheduled tests until the connection is back, and then posts "Connection is back" to Discord with how long it was down. Status, the weekly summary and the monthly report show outages.
 - New monthly report in Discord (off by default; turn on Monthly report under Discord): on the 1st at 09:00 in your timezone, the past month's averages, lows and highs, how often download and upload reached at least 80% of your plan, outages, failed tests, tests with alerts and when your connection is slowest. Built from daily totals kept for 92 days.
 - Quiet hours: new Quiet hours and During quiet hours settings under Discord. During quiet hours, posts go out without a notification, or alerts are held and sent in one post when quiet hours end, showing which have cleared and which are still happening. Tests you start yourself always post normally.
+- New JSON webhook (under JSON webhook): sends every event as JSON to Home Assistant, n8n or a similar tool: each result with all its numbers, failed tests, buffering, outages, the weekly summary and the monthly report, plus Send test message. It gets every result whatever Discord posts is set to, nothing is held back during quiet hours, and an optional secret is sent as a Bearer token. The exit IP follows Include exit IP in Discord posts.
 
 ## 2.5.0
 
