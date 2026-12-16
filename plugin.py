@@ -1744,13 +1744,18 @@ _outage_seen_up = {}             # this process has seen the connection work at 
 
 
 def _online(targets=_OUTAGE_TARGETS, timeout=_OUTAGE_TIMEOUT):
-    """True when any target accepts a TCP connection."""
+    """True when any target accepts a TCP connection. Built with socket.socket, which
+    Dispatcharr checks against the plugin's permissions, not a convenience helper."""
     for host, port in targets:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
-            with socket.create_connection((host, port), timeout=timeout):
-                return True
+            sock.settimeout(timeout)
+            sock.connect((host, port))
+            return True
         except OSError:
             continue
+        finally:
+            sock.close()
     return False
 
 
