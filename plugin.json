@@ -559,7 +559,7 @@
       "label": "Alert: outages",
       "type": "boolean",
       "default": false,
-      "help_text": "Checks every minute that Dispatcharr can reach the internet, with a quick connection to 1.1.1.1, 8.8.8.8 and 9.9.9.9 (no test traffic). When none answer for 2 minutes, the outage is recorded and shown in Status and the summaries, and Discord gets a post when the connection is back. Scheduled tests are skipped during an outage.",
+      "help_text": "Checks every minute that Dispatcharr can reach the internet, with a quick TCP connection (port 443) to 1.1.1.1, 8.8.8.8 and 9.9.9.9 (no test traffic). When none answer for 2 minutes, the outage is recorded and shown in Status and the summaries, and Discord gets a post when the connection is back. Scheduled tests are skipped during an outage.",
       "section": "sec_alerts"
     },
     {
