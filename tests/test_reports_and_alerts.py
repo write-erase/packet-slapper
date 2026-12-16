@@ -337,3 +337,19 @@ def test_status_shows_room_for_and_monthly(r):
     status = r.status(r.ps.Plugin())
     assert "Room for ↑ 4 remote viewers · ↓ 91 provider streams at 8 Mbps each" in status
     assert "Monthly report " in status and "No outages in 7 days" in status
+
+
+def test_online_check_uses_a_plain_socket(env):
+    import socket
+    e = env()
+    online = e.ps._real_online
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+    try:
+        assert online(targets=(("127.0.0.1", port),), timeout=1) is True
+    finally:
+        listener.close()
+    assert online(targets=(("127.0.0.1", port),), timeout=1) is False
+    assert "create_connection" not in open(e.ps.__file__).read()

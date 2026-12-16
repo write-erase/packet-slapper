@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.1
+
+- The outage check now opens its connection with the socket call that Dispatcharr checks against the plugin's permissions, so the plugin catalog's security scan passes. It works exactly as before.
+
 ## 2.6.0
 
 - Room for: each result, Status, the weekly summary and the monthly report estimate how many streams the connection can carry, for example "↑ 4 remote viewers · ↓ 91 provider streams at 8 Mbps each, keeping 20% spare". New Stream bitrate (Mbps) setting under Alerts (8 by default; 0 hides it).
