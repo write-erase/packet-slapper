@@ -169,7 +169,7 @@ The report is built from daily totals that Packet Slapper keeps for 92 days. **R
 
 ### Outages
 
-With **Alert: outages** turned on, Packet Slapper makes a quick connection every minute to 1.1.1.1, 8.8.8.8 or 9.9.9.9 to check that it can reach the internet. The connection is closed as soon as it opens, so no data is sent. When none of them answer for 2 minutes in a row, Packet Slapper records an outage and skips scheduled tests until the connection is back. Discord then gets a post such as "Connection down 02:04 to 02:19 (15m)". **Status** shows an outage in progress, or the number of outages in the last 7 days and when the last one happened. The weekly summary and the monthly report list them too. This is off by default; to turn it on, turn on **Alert: outages** under **Alerts**.
+With **Alert: outages** turned on, Packet Slapper makes a quick connection every minute to 1.1.1.1, 8.8.8.8 or 9.9.9.9 to check that it can reach the internet. The connection is closed as soon as it opens, so no data is sent. The check opens a TCP connection to port 443, the port used for HTTPS. Packet Slapper uses this instead of a ping because some containers don't allow pings, and some VPNs and firewalls drop them, which would report outages that didn't happen. When none of them answer for 2 minutes in a row, Packet Slapper records an outage and skips scheduled tests until the connection is back. Discord then gets a post such as "Connection down 02:04 to 02:19 (15m)". **Status** shows an outage in progress, or the number of outages in the last 7 days and when the last one happened. The weekly summary and the monthly report list them too. This is off by default; to turn it on, turn on **Alert: outages** under **Alerts**.
 
 ## Alerts
 
