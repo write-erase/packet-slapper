@@ -1013,9 +1013,13 @@ def _note_usual(summary, logger):
             summary["vs_usual"] = [list(u) for u in unusual]
 
 
-def _note_skip(logger):
+def _note_skip(logger, settings=None):
     """A scheduled test skipped because someone was watching, for the weekly summary."""
-    _add_to_history({"at": time.time(), "skipped": True}, logger)
+    entry = {"at": time.time(), "skipped": True}
+    if settings is None:
+        _add_to_history(entry, logger)
+    else:
+        _remember(entry, settings, logger)
 
 
 def _reset_history(logger):
@@ -1248,6 +1252,7 @@ def _weekly_summary(history, tz, week_start):
                   "ping": (this["ping"]["avg"] - prev["ping"]["avg"]) if this.get("ping") and prev.get("ping") else None}
     last_day = week_start + timedelta(days=6)
     return {"this": this, "change": change, "slow": _slow_times(history, tz, before, end),
+            "outages": _outage_stats(_load_outages(), start, end),
             "start_label": f"{week_start.strftime('%a %b')} {week_start.day}",
             "end_label": f"{last_day.strftime('%a %b')} {last_day.day}",
             "week_label": f"{week_start.strftime('%b')} {week_start.day}"}
@@ -1289,9 +1294,14 @@ def _readable_alert(short):
     return short
 
 
-def _weekly_payload(w, style, plan=None):
+def _weekly_payload(w, style, plan=None, settings=None):
     """The weekly summary post, in the same style as a result card."""
     t = w["this"]
+    settings = settings or {}
+    outages = (_fmt_outage_stats(w["outages"], settings)
+               if w.get("outages") is not None and _watch_outages(settings) else None)
+    cap = _capacity(t["down"]["avg"] if t.get("down") else None, t["up"]["avg"] if t.get("up") else None,
+                    _stream_mbps(settings, logging.getLogger("plugins.packet_slapper")))
     period = f"{w['start_label']} to {w['end_label']}"
     if not t["tests"] and not t["failed"]:
         text = "No tests ran last week."
@@ -1335,6 +1345,10 @@ def _weekly_payload(w, style, plan=None):
         lines.append(f"> Tests: {tests}" + (f" ({extra})" if extra else ""))
         lines.append(f"> Alerts: {alerts.replace(chr(10), ': ')}")
         lines.append(f"> Compared with the week before: {change}")
+        if outages:
+            lines.append(f"> Outages: {outages}")
+        if cap:
+            lines.append(f"> Room for: {_fmt_capacity(cap)}")
         if slow:
             lines.append(f"> When it's slowest: {slow.replace(chr(10), '; ')}")
         return _clip("\n".join(lines), 1990)
@@ -1352,6 +1366,10 @@ def _weekly_payload(w, style, plan=None):
     for field in fields:
         field["value"] += "\n\u200b"
     fields.append({"name": _label("usual", "Compared with the week before"), "value": change, "inline": False})
+    if outages:
+        fields.append({"name": _label("outage", "Outages"), "value": outages, "inline": False})
+    if cap:
+        fields.append({"name": _label("capacity", "Room for"), "value": _fmt_capacity(cap, "\n"), "inline": False})
     if slow:
         fields.append({"name": _label("slowest", "When it's slowest"), "value": _clip(slow, 900), "inline": False})
     return {"embeds": [{"title": "Weekly summary", "description": period, "color": 0x3498DB, "fields": fields,
@@ -1432,12 +1450,620 @@ def _weekly_tick(settings, logger, client, now=None):
         return False
     _local_weekly["tried"] = now
     summary = _weekly_summary(_load_history(), tz, last_week)
-    payload = _weekly_payload(summary, _discord_style(settings), _plan(settings, logger))
-    if _post_to_discord(webhook_url, payload, logger) is True:
+    payload = _weekly_payload(summary, _discord_style(settings), _plan(settings, logger), settings)
+    if _send(settings, payload, logger) is True:
         _mark_weekly_sent(client, marker, logger)
         logger.info(f"Packet Slapper: posted the weekly summary for the week of {summary['week_label']}")
         return True
     logger.warning("Packet Slapper: couldn't post the weekly summary; trying again within the hour")
+    return False
+
+
+# Generic "posted once per period" markers, shared by the weekly summary and the monthly report.
+def _sent_marker(client, key, filename, local):
+    if client is not None:
+        try:
+            value = _s(client.get(key))
+            if value:
+                return value
+        except Exception:
+            pass
+    try:
+        with open(os.path.join(PLUGIN_DATA_DIR, filename), encoding="utf-8") as fh:
+            return fh.read().strip() or None
+    except OSError:
+        return local.get("sent")
+
+
+def _mark_sent(client, key, filename, local, marker, logger):
+    local["sent"] = marker
+    if client is not None:
+        try:
+            client.set(key, marker)
+        except Exception:
+            pass
+    path = os.path.join(PLUGIN_DATA_DIR, filename)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(f"{path}.new", "w", encoding="utf-8") as fh:
+            fh.write(marker)
+        os.replace(f"{path}.new", path)
+    except OSError:
+        logger.debug(f"Packet Slapper: could not save {filename}", exc_info=True)
+
+
+def _claim_try(client, key, marker, local, now, retry_seconds):
+    """True when this process may try the post now: at most once per retry_seconds, and
+    only one process at a time."""
+    if client is not None:
+        try:
+            if not client.set(key, marker, nx=True, ex=retry_seconds):
+                return False
+        except Exception:
+            pass
+    elif now - local.get("tried", 0) < retry_seconds:
+        return False
+    local["tried"] = now
+    return True
+
+
+def _read_json_file(name, default):
+    try:
+        with open(os.path.join(PLUGIN_DATA_DIR, name), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return default
+    return data if isinstance(data, type(default)) else default
+
+
+def _write_json_file(name, data, logger):
+    path = os.path.join(PLUGIN_DATA_DIR, name)
+    tmp = f"{path}.new.{os.getpid()}.{threading.get_ident()}"
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        os.replace(tmp, path)
+        return True
+    except (OSError, ValueError):
+        logger.debug(f"Packet Slapper: could not save {name}", exc_info=True)
+        return False
+
+
+# Room for: how many streams the connection carries at a typical bitrate, keeping some spare.
+_STREAM_MBPS_DEFAULT = 8.0
+_CAPACITY_SHARE = 0.8      # leave 20% spare for everything else on the connection
+
+
+def _stream_mbps(settings, logger):
+    """The 'Stream bitrate' setting: blank means 8 Mbps, 0 turns 'Room for' off."""
+    raw = settings.get("stream_mbps")
+    if raw in (None, ""):
+        return _STREAM_MBPS_DEFAULT
+    try:
+        value = float(str(raw).strip())
+    except ValueError:
+        logger.warning(f"Packet Slapper: ignoring stream_mbps={raw!r} (not a number)")
+        return _STREAM_MBPS_DEFAULT
+    return value if value > 0 else None
+
+
+def _capacity(down, up, per_stream):
+    """{"viewers": remote viewers the upload carries, "streams": provider streams the
+    download carries, "per": Mbps each}, or None without the numbers."""
+    if not per_stream or not isinstance(down, (int, float)) or not isinstance(up, (int, float)):
+        return None
+    return {"viewers": int(up * _CAPACITY_SHARE // per_stream),
+            "streams": int(down * _CAPACITY_SHARE // per_stream), "per": per_stream}
+
+
+def _plural(n, word):
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def _fmt_capacity(c, sep=" "):
+    """'↑ 3 remote viewers · ↓ 85 provider streams' + sep + 'at 8 Mbps each, keeping 20% spare':
+    remote viewers use the upload, provider streams the download."""
+    return (f"\u2191 {_plural(c['viewers'], 'remote viewer')} \u00b7 \u2193 {_plural(c['streams'], 'provider stream')}"
+            f"{sep}at {c['per']:g} Mbps each, keeping {round(100 * (1 - _CAPACITY_SHARE))}% spare")
+
+
+# Quiet hours: at night, posts go out without a notification, or alerts wait for the morning.
+_HELD_FILE = "held_alerts.json"
+_HELD_MAX = 50
+_HELD_RETRY_SECONDS = 600
+_SILENT = 4096                 # Discord's SUPPRESS_NOTIFICATIONS message flag
+_held_lock = threading.Lock()
+_local_held = {}
+
+
+def _quiet_window(settings):
+    """((start h, m), (end h, m)) from 'Quiet hours', None when blank, or "bad" when it can't be read."""
+    raw = str(settings.get("quiet_hours") or "").strip()
+    if not raw:
+        return None
+    parts = raw.replace("\u2013", "-").replace(" to ", "-").split("-")
+    if len(parts) != 2 or not all(p.strip() for p in parts):
+        return "bad"
+    start, bad_start = _run_times({"run_at_times": parts[0]})
+    end, bad_end = _run_times({"run_at_times": parts[1]})
+    if bad_start or bad_end or len(start) != 1 or len(end) != 1 or start == end:
+        return "bad"
+    return start[0], end[0]
+
+
+def _quiet_mode(settings):
+    return "hold" if str(settings.get("quiet_mode") or "silent").lower() == "hold" else "silent"
+
+
+def _in_quiet(settings, now=None):
+    window = _quiet_window(settings)
+    if not window or window == "bad":
+        return False
+    local = datetime.fromtimestamp(now or time.time(), _tz(settings))
+    minute = local.hour * 60 + local.minute
+    start = window[0][0] * 60 + window[0][1]
+    end = window[1][0] * 60 + window[1][1]
+    return start <= minute < end if start < end else (minute >= start or minute < end)
+
+
+def _load_held():
+    held = _read_json_file(_HELD_FILE, [])
+    return [h for h in held if isinstance(h, dict) and isinstance(h.get("at"), (int, float))]
+
+
+def _change_held(change, logger):
+    """Read the held alerts, apply change(list) in place, and save them."""
+    with _held_lock:
+        held = _load_held()
+        change(held)
+        _write_json_file(_HELD_FILE, held[-_HELD_MAX:], logger)
+
+
+def _hold(items, logger):
+    """Keep alerts for the morning post. Each item: {"kind", "text", "codes"?}."""
+    now = time.time()
+    _change_held(lambda held: held.extend(dict(i, at=now) for i in items), logger)
+    logger.info(f"Packet Slapper: quiet hours; holding {len(items)} alert(s) for the morning post")
+
+
+def _hold_cleared(cleared, logger):
+    """Mark held alerts as cleared, and hold a 'back to normal' line for any that started
+    before quiet hours (so the morning post says they're over)."""
+    now = time.time()
+
+    def change(held):
+        open_codes = set()
+        for h in held:
+            if h.get("kind") == "alert" and not h.get("cleared_at"):
+                if any(code in cleared for code in h.get("codes") or []):
+                    h["cleared_at"] = now
+                    open_codes.update(h.get("codes") or [])
+        rest = {c: v for c, v in cleared.items() if c not in open_codes}
+        if rest:
+            held.append({"at": now, "kind": "cleared",
+                         "text": f"Back to normal ({', '.join(short for short, _ in rest.values())})"})
+    _change_held(change, logger)
+
+
+def _send(settings, payload, logger, alert=False, manual=False, held=None, cleared=None):
+    """Post to Discord, minding quiet hours. Returns what _post_to_discord does, or "held".
+
+    Outside quiet hours, and for anything you started yourself, it's an ordinary post. During
+    quiet hours everything goes out without a notification, except alerts when 'During quiet
+    hours' is 'Hold alerts until morning': those (held, cleared) wait for the morning post."""
+    webhook_url = str(settings.get("discord_webhook_url") or "").strip()
+    if manual or not _in_quiet(settings):
+        return _post_to_discord(webhook_url, payload, logger)
+    if alert and _quiet_mode(settings) == "hold":
+        if not webhook_url:
+            return None
+        if held:
+            _hold(held, logger)
+        if cleared:
+            _hold_cleared(cleared, logger)
+        return "held"
+    return _post_to_discord(webhook_url, payload, logger, silent=True)
+
+
+def _held_line(h, settings, active_codes):
+    when = _short_time(h["at"], settings)
+    if h.get("kind") == "outage":
+        return f"{_SYM['outage']} {h['text']}"
+    if h.get("kind") == "cleared":
+        return f"\u2705 {when} \u00b7 {h['text']}"
+    status = ""
+    if h.get("kind") == "alert" and h.get("codes"):
+        if h.get("cleared_at"):
+            status = f" (cleared by {_short_time(h['cleared_at'], settings)})"
+        elif any(code in active_codes for code in h["codes"]):
+            status = " (still happening)"
+        else:
+            status = " (cleared)"
+    return f"\u26a0 {when} \u00b7 {h['text']}{status}"
+
+
+def _held_payload(held, settings, active_codes, style):
+    lines = [_held_line(h, settings, active_codes) for h in held]
+    alerts = sum(1 for h in held if h.get("kind") in ("alert", "outage"))
+    title = f"While quiet hours were on: {_plural(alerts, 'alert')}" if alerts else "While quiet hours were on"
+    if style == "plain":
+        return _clip(f"**{title}**\n" + "\n".join(f"> {line}" for line in lines), 1990)
+    return {"embeds": [{"title": title, "description": _clip("\n".join(lines), 4000), "color": 0xF39C12}]}
+
+
+def _quiet_tick(settings, logger, client, now=None):
+    """Post the held alerts once quiet hours are over. Returns True when it posted."""
+    now = now or time.time()
+    if _in_quiet(settings, now):
+        return False
+    held = _load_held()
+    if not held:
+        return False
+    if not _claim_try(client, "packet_slapper:held_try", "1", _local_held, now, _HELD_RETRY_SECONDS):
+        return False
+    active = set((_load_alert_state(logger).get("alerts") or {}).keys())
+    webhook_url = str(settings.get("discord_webhook_url") or "").strip()
+    posted = _post_to_discord(webhook_url, _held_payload(held, settings, active, _discord_style(settings)), logger)
+    if posted is False:
+        logger.warning("Packet Slapper: couldn't post the held alerts; trying again in 10 minutes")
+        return False
+    sent = {h["at"] for h in held}
+    _change_held(lambda current: current.__setitem__(slice(None), [h for h in current if h["at"] not in sent]), logger)
+    if posted:
+        logger.info(f"Packet Slapper: posted {len(held)} held alert(s) now that quiet hours are over")
+    return bool(posted)
+
+
+def _describe_quiet(settings):
+    window = _quiet_window(settings)
+    if window is None:
+        return None
+    if window == "bad":
+        return f"Quiet hours: couldn't read {str(settings.get('quiet_hours')).strip()!r} (use 22:00-07:00)"
+    span = f"{_fmt_run_times([window[0]])}\u2013{_fmt_run_times([window[1]])}"
+    if _quiet_mode(settings) == "hold":
+        held = sum(1 for h in _load_held() if h.get("kind") != "cleared")
+        how = f"holding alerts, {held} held" if held else "holding alerts until morning"
+    else:
+        how = "posts without notifications"
+    now = " (now)" if _in_quiet(settings) else ""
+    return f"Quiet hours {span}{now}: {how}"
+
+
+# Outages: a tiny connection to a few well-known addresses every minute; no test traffic.
+_OUTAGE_TARGETS = (("1.1.1.1", 443), ("8.8.8.8", 443), ("9.9.9.9", 443))
+_OUTAGE_CHECK_SECONDS = 60
+_OUTAGE_CONFIRM = 2              # failed checks in a row before it counts as an outage
+_OUTAGE_TIMEOUT = 3.0
+_OUTAGE_FILE = "outages.json"
+_OUTAGE_NOW_FILE = "outage_now.json"
+_OUTAGE_KEEP = 92 * 86400
+_outage_lock = threading.Lock()
+_outage_seen_up = {}             # this process has seen the connection work at least once
+
+
+def _online(targets=_OUTAGE_TARGETS, timeout=_OUTAGE_TIMEOUT):
+    """True when any target accepts a TCP connection."""
+    for host, port in targets:
+        try:
+            with socket.create_connection((host, port), timeout=timeout):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _outage_now():
+    """The outage in progress: {"start", "fails"}, or {} when the connection is fine."""
+    return _read_json_file(_OUTAGE_NOW_FILE, {})
+
+
+def _load_outages():
+    """Finished outages, oldest first: [{"start", "end"}, ...]."""
+    return [o for o in _read_json_file(_OUTAGE_FILE, [])
+            if isinstance(o, dict) and isinstance(o.get("start"), (int, float)) and isinstance(o.get("end"), (int, float))]
+
+
+def _watch_outages(settings):
+    return bool(settings.get("watch_outages", False))
+
+
+def _fmt_outage(o, settings):
+    """'Connection down 02:04 to 02:19 (15m)'"""
+    return (f"Connection down {_short_time(o['start'], settings)} to {_short_time(o['end'], settings)} "
+            f"({_fmt_duration(o['end'] - o['start'])})")
+
+
+def _outage_tick(settings, logger, online=None, now=None):
+    """One outage check. Returns "down" when an outage starts, the finished outage when it
+    ends, or None. online is for tests."""
+    if not _watch_outages(settings):
+        return None
+    now = now or time.time()
+    up = _online() if online is None else online
+    with _outage_lock:
+        state = _outage_now()
+        if up:
+            _outage_seen_up["yes"] = True
+            if not state:
+                return None
+            _write_json_file(_OUTAGE_NOW_FILE, {}, logger)
+            if state.get("fails", 0) < _OUTAGE_CONFIRM:
+                return None  # a blip, not an outage
+            outage = {"start": state["start"], "end": now}
+            outages = [o for o in _load_outages() if now - o["end"] <= _OUTAGE_KEEP] + [outage]
+            _write_json_file(_OUTAGE_FILE, outages, logger)
+        else:
+            if not _outage_seen_up.get("yes") and not state:
+                return None  # never seen it work: a firewall, not an outage
+            state = {"start": state.get("start") or now, "fails": state.get("fails", 0) + 1}
+            _write_json_file(_OUTAGE_NOW_FILE, state, logger)
+            if state["fails"] == _OUTAGE_CONFIRM:
+                logger.warning(f"Packet Slapper: the connection looks down (since {_short_time(state['start'], settings)})")
+                return "down"
+            return None
+    text = _fmt_outage(outage, settings)
+    logger.warning(f"Packet Slapper: connection is back. {text}")
+    style = _discord_style(settings)
+    if style == "plain":
+        payload = f"\u2705 **Connection is back.** {text}"
+    else:
+        payload = {"embeds": [{"title": "\u2705 Connection is back", "description": text, "color": 0x2ECC71}]}
+    _send(settings, payload, logger, alert=True, held=[{"kind": "outage", "text": text}])
+    return outage
+
+
+def _outage_stats(outages, start, end):
+    """{"count", "total", "longest": outage or None} for outages that started in [start, end)."""
+    period = [o for o in outages if start <= o["start"] < end]
+    longest = max(period, key=lambda o: o["end"] - o["start"]) if period else None
+    return {"count": len(period), "total": sum(o["end"] - o["start"] for o in period), "longest": longest}
+
+
+def _fmt_outage_stats(stats, settings):
+    """'2 \u00b7 25m in all \u00b7 longest 15m (Dec 14 02:04)', or 'None'."""
+    if not stats["count"]:
+        return "None"
+    longest = stats["longest"]
+    text = f"{stats['count']} \u00b7 {_fmt_duration(stats['total'])} in all"
+    if stats["count"] > 1:
+        text += f" \u00b7 longest {_fmt_duration(longest['end'] - longest['start'])}"
+    return text + f" ({_short_time(longest['start'], settings)})" if stats["count"] == 1 else text
+
+
+def _describe_outages(settings):
+    if not _watch_outages(settings):
+        return None
+    state = _outage_now()
+    if state.get("fails", 0) >= _OUTAGE_CONFIRM:
+        return f"\u26a0 Connection down since {_short_time(state['start'], settings)}"
+    now = time.time()
+    week = [o for o in _load_outages() if now - o["start"] <= 7 * 86400]
+    if not week:
+        return "No outages in 7 days"
+    last = week[-1]
+    return (f"{_plural(len(week), 'outage')} in 7 days; last {_short_time(last['start'], settings)} "
+            f"({_fmt_duration(last['end'] - last['start'])})")
+
+
+# Daily summaries, kept 92 days, for the monthly report (the test history keeps 15 days).
+_DAILY_FILE = "daily.json"
+_DAILY_KEEP_DAYS = 92
+_PLAN_MET_SHARE = 0.8      # a test 'meets the plan' at 80% of it or more
+
+
+def _record_day(entry, settings, logger):
+    """Add one test (or a skip or failure) to its day's totals, in your timezone."""
+    tz = _tz(settings)
+    day = datetime.fromtimestamp(entry["at"], tz).date().isoformat()
+    plan = _plan(settings, logger)
+    with _history_lock:
+        days = _read_json_file(_DAILY_FILE, {})
+        d = days.setdefault(day, {})
+        if entry.get("skipped"):
+            d["skipped"] = d.get("skipped", 0) + 1
+        elif not entry.get("ok"):
+            d["failed"] = d.get("failed", 0) + 1
+        else:
+            d["tests"] = d.get("tests", 0) + 1
+            if entry.get("alerts"):
+                d["alerts"] = d.get("alerts", 0) + 1
+            for key in ("down", "up", "ping", "loss"):
+                v = entry.get(key)
+                if isinstance(v, (int, float)):
+                    s = d.setdefault(key, [0, 0.0, v, v])   # count, sum, low, high
+                    s[0] += 1
+                    s[1] += v
+                    s[2] = min(s[2], v)
+                    s[3] = max(s[3], v)
+            for key, plan_key in (("down", "download"), ("up", "upload")):
+                v = entry.get(key)
+                if plan.get(plan_key) and isinstance(v, (int, float)):
+                    met = d.setdefault(f"{key}_met", [0, 0])  # tests, tests at 80% of plan or more
+                    met[0] += 1
+                    met[1] += 1 if v >= plan[plan_key] * _PLAN_MET_SHARE else 0
+            part = str(_day_part(entry["at"], tz)[0])
+            p = d.setdefault("parts", {}).setdefault(part, [0, 0.0, 0.0])
+            if isinstance(entry.get("down"), (int, float)) and isinstance(entry.get("up"), (int, float)):
+                p[0] += 1
+                p[1] += entry["down"]
+                p[2] += entry["up"]
+        keep = sorted(days)[-_DAILY_KEEP_DAYS:]
+        _write_json_file(_DAILY_FILE, {k: days[k] for k in keep}, logger)
+
+
+def _remember(entry, settings, logger):
+    """Save a test to the history and to its day's totals."""
+    _add_to_history(entry, logger)
+    try:
+        _record_day(entry, settings, logger)
+    except Exception:
+        logger.debug("Packet Slapper: could not update the daily summary", exc_info=True)
+
+
+def _month_start(epoch, tz):
+    local = datetime.fromtimestamp(epoch, tz)
+    return local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
+def _prev_month(month_start):
+    from datetime import timedelta
+    return (month_start - timedelta(days=1)).replace(day=1)
+
+
+def _next_month(month_start):
+    from datetime import timedelta
+    return (month_start + timedelta(days=32)).replace(day=1)
+
+
+def _monthly_summary(days, outages, month_start):
+    """Everything the monthly report shows, for the month starting at month_start (a datetime)."""
+    end = _next_month(month_start)
+    prefix = month_start.strftime("%Y-%m-")
+    month = [d for day, d in days.items() if day.startswith(prefix)]
+    m = {"tests": sum(d.get("tests", 0) for d in month), "failed": sum(d.get("failed", 0) for d in month),
+         "skipped": sum(d.get("skipped", 0) for d in month), "alerts": sum(d.get("alerts", 0) for d in month),
+         "days": len(month), "label": month_start.strftime("%B %Y")}
+    for key in ("down", "up", "ping", "loss"):
+        stats = [d[key] for d in month if key in d]
+        n = sum(s[0] for s in stats)
+        if n:
+            m[key] = {"avg": sum(s[1] for s in stats) / n, "low": min(s[2] for s in stats),
+                      "high": max(s[3] for s in stats)}
+    for key in ("down", "up"):
+        met = [d[f"{key}_met"] for d in month if f"{key}_met" in d]
+        n = sum(x[0] for x in met)
+        if n:
+            m[f"{key}_met"] = round(100 * sum(x[1] for x in met) / n)
+    parts = {}
+    for d in month:
+        for part, (n, down, up) in (d.get("parts") or {}).items():
+            p = parts.setdefault(int(part), [0, 0.0, 0.0])
+            p[0] += n
+            p[1] += down
+            p[2] += up
+    slow = None
+    usable = {part: p for part, p in parts.items() if p[0] >= _SLOW_MIN_TESTS}
+    if len(usable) >= 2:
+        slow = []
+        for i, key in ((1, "down"), (2, "up")):
+            avgs = {part: p[i] / p[0] for part, p in usable.items()}
+            low, best = min(avgs, key=avgs.get), max(avgs, key=avgs.get)
+            if avgs[best] > 0 and avgs[low] < avgs[best] * _SLOW_SHARE:
+                by_hour = {p[0]: p for p in _DAY_PARTS}
+                slow.append({"key": key, "slow": (by_hour[low], avgs[low]), "best": (by_hour[best], avgs[best])})
+    m["slow"] = slow
+    m["outages"] = _outage_stats(outages, month_start.timestamp(), end.timestamp())
+    return m
+
+
+def _monthly_payload(m, style, settings, logger):
+    """The monthly report post."""
+    title = f"Monthly report \u00b7 {m['label']}"
+    if not m["tests"] and not m["failed"]:
+        text = "No tests ran last month."
+        if style == "plain":
+            return f"**{title}**\n{text}"
+        return {"embeds": [{"title": title, "description": text, "color": 0x9B59B6}]}
+
+    def speed(key, plan_key):
+        v = m.get(key)
+        if not v:
+            return "No results"
+        text = f"avg {v['avg']:.0f} Mbps\nlow {v['low']:.0f} \u00b7 high {v['high']:.0f}"
+        if m.get(f"{key}_met") is not None:
+            text += f"\n{_plan_bar(m[f'{key}_met'])}\n{round(100 * _PLAN_MET_SHARE)}% of plan in {m[f'{key}_met']}% of tests"
+        return text
+    ping, loss = m.get("ping"), m.get("loss")
+    tests = f"{m['tests']} run"
+    extra = " \u00b7 ".join(x for x in (f"{m['skipped']} skipped" if m["skipped"] else "",
+                                        f"{m['failed']} failed" if m["failed"] else "") if x)
+    alerts = f"{_plural(m['alerts'], 'test')} with alerts" if m["alerts"] else "None"
+    outages = _fmt_outage_stats(m["outages"], settings) if _watch_outages(settings) else None
+    slow = None if m["slow"] is None else ("\n".join(_fmt_slow(i) for i in m["slow"]) or "No time of day stands out")
+    cap = _capacity(m["down"]["avg"] if m.get("down") else None, m["up"]["avg"] if m.get("up") else None,
+                    _stream_mbps(settings, logger))
+
+    if style == "plain":
+        lines = [f"**{title}**",
+                 f"> Download: {speed('down', 'download').replace(chr(10), ' · ')}",
+                 f"> Upload: {speed('up', 'upload').replace(chr(10), ' · ')}"]
+        if ping:
+            lines.append(f"> Ping: avg {ping['avg']:.1f} ms (low {ping['low']:.0f}, high {ping['high']:.0f})")
+        if loss:
+            lines.append(f"> Packet loss: avg {loss['avg']:.1f}%")
+        lines.append(f"> Tests: {tests}" + (f" ({extra})" if extra else ""))
+        lines.append(f"> Alerts: {alerts}")
+        if outages:
+            lines.append(f"> Outages: {outages}")
+        if cap:
+            lines.append(f"> Room for: {_fmt_capacity(cap)}")
+        if slow:
+            lines.append(f"> When it's slowest: {slow.replace(chr(10), '; ')}")
+        return _clip("\n".join(lines), 1990)
+
+    fields = [
+        {"name": _label("download", "Download"), "value": speed("down", "download"), "inline": True},
+        {"name": _label("upload", "Upload"), "value": speed("up", "upload"), "inline": True},
+        {"name": _label("ping", "Ping"),
+         "value": f"avg {ping['avg']:.1f} ms\nlow {ping['low']:.0f} \u00b7 high {ping['high']:.0f}" if ping else "No results",
+         "inline": True},
+        {"name": _label("loss", "Packet loss"), "value": f"avg {loss['avg']:.1f}%" if loss else "Not reported", "inline": True},
+        {"name": _label("tests", "Tests"), "value": tests + (f"\n{extra}" if extra else ""), "inline": True},
+        {"name": _label("alerts", "Alerts"), "value": alerts, "inline": True},
+    ]
+    for field in fields:
+        field["value"] += "\n\u200b"
+    if outages:
+        fields.append({"name": _label("outage", "Outages"), "value": outages, "inline": False})
+    if cap:
+        fields.append({"name": _label("capacity", "Room for"), "value": _fmt_capacity(cap, "\n"), "inline": False})
+    if slow:
+        fields.append({"name": _label("slowest", "When it's slowest"), "value": _clip(slow, 900), "inline": False})
+    return {"embeds": [{"title": title, "color": 0x9B59B6, "fields": fields,
+                        "footer": {"text": m["label"]}}]}
+
+
+_MONTHLY_SENT_KEY = "packet_slapper:monthly_sent"
+_MONTHLY_TRY_KEY = "packet_slapper:monthly_try"
+_MONTHLY_SENT_FILE = "monthly_sent"
+_local_monthly = {}
+
+
+def _next_monthly(settings, now=None):
+    from datetime import timedelta
+    now = now or time.time()
+    due = _month_start(now, _tz(settings)) + timedelta(hours=_WEEKLY_HOUR)
+    return due if due.timestamp() > now else _next_month(due.replace(hour=0)) + timedelta(hours=_WEEKLY_HOUR)
+
+
+def _monthly_tick(settings, logger, client, now=None):
+    """Post last month's report on the 1st from 09:00, once. A failed post is tried again
+    at most once an hour."""
+    from datetime import timedelta
+    if not settings.get("monthly_report", False):
+        return False
+    if not str(settings.get("discord_webhook_url") or "").strip():
+        return False
+    tz = _tz(settings)
+    now = now or time.time()
+    this_month = _month_start(now, tz)
+    if now < (this_month + timedelta(hours=_WEEKLY_HOUR)).timestamp():
+        return False
+    last_month = _prev_month(this_month)
+    marker = last_month.strftime("%Y-%m")
+    if _sent_marker(client, _MONTHLY_SENT_KEY, _MONTHLY_SENT_FILE, _local_monthly) == marker:
+        return False
+    if not _claim_try(client, _MONTHLY_TRY_KEY, marker, _local_monthly, now, _WEEKLY_RETRY_SECONDS):
+        return False
+    summary = _monthly_summary(_read_json_file(_DAILY_FILE, {}), _load_outages(), last_month)
+    payload = _monthly_payload(summary, _discord_style(settings), settings, logger)
+    if _send(settings, payload, logger) is True:
+        _mark_sent(client, _MONTHLY_SENT_KEY, _MONTHLY_SENT_FILE, _local_monthly, marker, logger)
+        logger.info(f"Packet Slapper: posted the monthly report for {summary['label']}")
+        return True
+    logger.warning("Packet Slapper: couldn't post the monthly report; trying again within the hour")
     return False
 
 
@@ -1536,6 +2162,8 @@ def _format_ui_message(s):
     if s.get("usual"):
         unusual = "; ".join(short for short, _ in s.get("vs_usual") or [])
         parts.append(f"Usual {_fmt_usual(s['usual'])}" + (f" ({unusual})" if unusual else ""))
+    if s.get("capacity"):
+        parts.append(f"Room for {_fmt_capacity(s['capacity'])}")
     parts.append(s["time_local"])
     if s.get("result_url"):
         parts.append(s["result_url"])
@@ -1574,6 +2202,8 @@ def _format_discord_message(s, include_ip=False):
         lines.append(f"> Buffering: {s['buffering']}")
     if s.get("dispatcharr_traffic"):
         lines.append(f"> Dispatcharr during this test: {_fmt_traffic(s['dispatcharr_traffic'])}")
+    if s.get("capacity"):
+        lines.append(f"> Room for: {_fmt_capacity(s['capacity'])}")
     if s.get("usual"):
         lines.append(f"> Compared with usual: {_usual_text(s, ' · ')}")
     if s.get("result_url"):
@@ -1605,6 +2235,7 @@ _SYM = {
     "loss": "\u2298", "loaded": "\u29d6", "bloat": "\u224b", "server": "\u2316",
     "isp": "\u2295", "new_ip": "\u21bb", "buffering": "\u25d4", "traffic": "\u21f5",
     "usual": "\u25a4", "result": "\u2197", "tests": "\u2261", "alerts": "\u25ce", "slowest": "\u2299",
+    "outage": "\u2297", "capacity": "\u229e",
 }
 # Discord turns these into colored emoji; in posts they become plain arrows like the rest.
 _DISCORD_ARROWS = str.maketrans({"\u2b07": "\u2193", "\u2b06": "\u2191"})
@@ -1701,6 +2332,8 @@ def _discord_embed(s, include_ip=False):
     if s.get("dispatcharr_traffic"):
         fields.append({"name": _label("traffic", "Dispatcharr during this test"),
                        "value": _fmt_traffic(s["dispatcharr_traffic"]), "inline": False})
+    if s.get("capacity"):
+        fields.append({"name": _label("capacity", "Room for"), "value": _fmt_capacity(s["capacity"], "\n"), "inline": False})
     if s.get("usual"):
         fields.append({"name": _label("usual", "Compared with usual"), "value": _clip(_usual_text(s, "\n"), 500), "inline": False})
 
@@ -1755,8 +2388,9 @@ def _discord_test_payload(style):
     return {"embeds": [{"title": "\u2705 Test message", "description": "Your webhook works.", "color": 0x2ECC71}]}
 
 
-def _post_to_discord(webhook_url, payload, logger):
-    """payload: plain string or a Discord webhook JSON dict.
+def _post_to_discord(webhook_url, payload, logger, silent=False):
+    """payload: plain string or a Discord webhook JSON dict. silent: no notification
+    (Discord's @silent), for quiet hours.
 
     Returns True if posted, False if the post failed, None if no webhook is set.
     """
@@ -1769,6 +2403,8 @@ def _post_to_discord(webhook_url, payload, logger):
         return False
 
     body = _dress_for_discord(payload)
+    if silent:
+        body["flags"] = _SILENT
     req = urllib.request.Request(
         webhook_url,
         data=json.dumps(body).encode("utf-8"),
@@ -1973,7 +2609,6 @@ def _check_buffering_alert(settings, logger, client):
     else:
         test = "No speedtest yet; Run speedtest now checks the connection."
     logger.warning(f"Packet Slapper: buffering {what} | {test}")
-    webhook_url = str(settings.get("discord_webhook_url") or "").strip()
     if _discord_style(settings) == "plain":
         payload = f"\u26a0 **Buffering in Dispatcharr:** {what}\n{test}"
     else:
@@ -1982,7 +2617,7 @@ def _check_buffering_alert(settings, logger, client):
             "description": _clip(f"{what}\n\n{test}", 1500),
             "color": 0xF39C12,
         }]}
-    _post_to_discord(webhook_url, payload, logger)
+    _send(settings, payload, logger, alert=True, held=[{"kind": "event", "text": f"Buffering in Dispatcharr: {what}"}])
     return True
 
 
@@ -2348,7 +2983,7 @@ def _execute_run(settings, logger, manual=False, progress=None):
         logger.info("Packet Slapper: skipping scheduled run, active streams detected")
         if prometheus:
             _publish_skip(logger)
-        _note_skip(logger)
+        _note_skip(logger, settings)
         if _get_recheck(logger):
             _set_recheck(logger, None)
             logger.info("Packet Slapper: recheck skipped (someone is watching); the alert was not sent")
@@ -2368,7 +3003,6 @@ def _execute_run(settings, logger, manual=False, progress=None):
             watching_note = f" | {_PLAYING} {who}"
 
     tz_name = str(settings.get("display_timezone") or _DEFAULT_TIMEZONE).strip()
-    webhook_url = str(settings.get("discord_webhook_url") or "").strip()
     style = _discord_style(settings)
 
     try:
@@ -2385,6 +3019,9 @@ def _execute_run(settings, logger, manual=False, progress=None):
         plan = _plan(settings, logger)
         if plan:
             summary["plan"] = plan
+        capacity = _capacity(summary.get("download_mbps"), summary.get("upload_mbps"), _stream_mbps(settings, logger))
+        if capacity:
+            summary["capacity"] = capacity
     except Exception as exc:
         logger.error(f"Packet Slapper: speedtest failed: {exc}", exc_info=not isinstance(exc, RuntimeError))
         previous = _load_alert_state(logger)
@@ -2392,11 +3029,12 @@ def _execute_run(settings, logger, manual=False, progress=None):
         # A failed test can't tell whether the other alerts still apply, so they're kept as they were.
         alerts = dict(previous_alerts)
         alerts["failed"] = ("Test failed", f"Speedtest failed: {_clip(str(exc), 300)}")
-        _add_to_history({"at": time.time(), "ok": False}, logger)
+        _remember({"at": time.time(), "ok": False}, settings, logger)
         if not manual and _get_recheck(logger):
             _set_recheck(logger, None)  # the failure is reported instead
         if _discord_post_mode(settings) == "every" or "failed" not in previous_alerts:
-            _post_to_discord(webhook_url, _discord_error_payload(str(exc), style), logger)
+            held = [] if "failed" in previous_alerts else [{"kind": "alert", "codes": ["failed"], "text": alerts["failed"][1]}]
+            _send(settings, _discord_error_payload(str(exc), style), logger, alert=True, manual=manual, held=held)
         _save_alert_state(logger, alerts, previous)
         if prometheus:
             _publish_metrics(logger, ok=False)
@@ -2422,7 +3060,8 @@ def _execute_run(settings, logger, manual=False, progress=None):
     ui_message = (_format_popup_message(summary) + _alert_popup_suffix(alerts, cleared)
                   + recheck_note + watching_note)
     alert_names = [name for name, _ in alerts.values()]
-    _add_to_history(dict(_history_entry(summary), alerts=alert_names) if alert_names else _history_entry(summary), logger)
+    _remember(dict(_history_entry(summary), alerts=alert_names) if alert_names else _history_entry(summary),
+              settings, logger)
 
     if _discord_post_mode(settings) == "every":
         post = True
@@ -2432,9 +3071,14 @@ def _execute_run(settings, logger, manual=False, progress=None):
     posted = None
     if post:
         payload = _discord_result_payload(summary, style, _discord_include_ip(settings))
-        posted = _post_to_discord(webhook_url, _alert_payload(payload, alerts, cleared, style, notes), logger)
+        new = {c: v for c, v in alerts.items() if c not in previous_alerts}
+        held = [{"kind": "alert", "codes": [c], "text": v[1]} for c, v in new.items()]
+        posted = _send(settings, _alert_payload(payload, alerts, cleared, style, notes), logger,
+                       alert=bool(alerts or cleared), manual=manual, held=held, cleared=cleared)
     _save_alert_state(logger, alerts, previous)
-    if posted is True:
+    if posted == "held":
+        ui_message += " | Discord: held for the morning (quiet hours)"
+    elif posted is True:
         ui_message += " | Discord \u2713"
     elif posted is False:
         ui_message += " | Discord \u2717 (see log)"
@@ -2704,7 +3348,7 @@ def _redis_get_json(client, key):
 # Kept out of the Prometheus key: the exit IP travels further there than in the Dispatcharr
 # UI, and the rest isn't a single number.
 _NOT_IN_METRICS = ("exit_ip", "exit_ip_was", "buffering", "usual", "vs_usual", "plan", "dispatcharr_traffic",
-                   "time_iso")
+                   "time_iso", "capacity")
 
 
 def _publish_metrics(logger, ok, summary=None):
@@ -2905,11 +3549,16 @@ def _scheduled_run(sched, client, settings, logger, recheck=False):
     now' action, marked scheduled. That puts every scheduled test in the plugin's run history
     next to the manual ones. If the queue can't be used, the test runs right here instead.
     """
+    if _watch_outages(settings) and _outage_now().get("fails", 0) >= _OUTAGE_CONFIRM:
+        logger.info("Packet Slapper: skipping scheduled run, the connection is down")
+        if recheck:
+            _set_recheck(logger, None)
+        return "down"
     if settings.get("skip_if_streaming", True) and _any_active_streams(logger):
         logger.info("Packet Slapper: skipping scheduled run, active streams detected")
         if settings.get("prometheus_enabled", False):
             _publish_skip(logger)
-        _note_skip(logger)
+        _note_skip(logger, settings)
         _record_last_run(logger, {"status": "skipped"}, manual=False)
         if recheck:
             _set_recheck(logger, None)
@@ -3087,6 +3736,7 @@ class _Scheduler:
         prewarmed = False
         standing_by = False
         last_buffering_check = 0.0
+        last_outage_check = 0.0
         stop_event.wait(_STARTUP_DELAY)
         try:
             while not stop_event.is_set():
@@ -3113,6 +3763,11 @@ class _Scheduler:
                         last_buffering_check = time.time()
                         _check_buffering_alert(settings, logger, client)
                         _weekly_tick(settings, logger, client)
+                        _monthly_tick(settings, logger, client)
+                        _quiet_tick(settings, logger, client)
+                    if time.time() - last_outage_check >= _OUTAGE_CHECK_SECONDS:
+                        last_outage_check = time.time()
+                        _outage_tick(settings, logger)
 
                     if not prewarmed:
                         prewarmed = True
@@ -3267,6 +3922,9 @@ def _describe_scheduler(settings, logger):
         share = _fmt_plan_share(dict(usual, plan=_plan(settings, logger)))
         share = f", {share}" if share else ""
         parts.append(f"Usual {_fmt_usual(usual)} ({usual['tests']} tests in 7 days{failed}{share})")
+        cap = _capacity(usual.get("download"), usual.get("upload"), _stream_mbps(settings, logger))
+        if cap:
+            parts.append(f"Room for {_fmt_capacity(cap)}")
     else:
         good = sum(1 for h in _load_history() if h.get("ok") and time.time() - h["at"] <= _USUAL_WINDOW)
         parts.append(f"Usual numbers after {_USUAL_MIN_TESTS} tests ({good} so far)")
@@ -3281,6 +3939,15 @@ def _describe_scheduler(settings, logger):
     if settings.get("weekly_summary", False):
         due = _next_weekly(settings)
         parts.append(f"Weekly summary {due.strftime('%a %b')} {due.day} {due.strftime('%H:%M')}")
+    if settings.get("monthly_report", False):
+        due = _next_monthly(settings)
+        parts.append(f"Monthly report {due.strftime('%a %b')} {due.day} {due.strftime('%H:%M')}")
+    outages = _describe_outages(settings)
+    if outages:
+        parts.append(outages)
+    quiet = _describe_quiet(settings)
+    if quiet:
+        parts.append(quiet)
 
     mtu = _load_mtu(logger)
     if mtu:

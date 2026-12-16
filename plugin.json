@@ -391,6 +391,41 @@
       "section": "sec_discord"
     },
     {
+      "id": "monthly_report",
+      "label": "Monthly report",
+      "type": "boolean",
+      "default": false,
+      "help_text": "Posts a report on the past month to Discord on the 1st at 09:00 in your timezone: averages, how often you got at least 80% of your plan's speeds, outages, failed tests and the time of day your connection is slowest. Useful when you contact your ISP.",
+      "section": "sec_discord"
+    },
+    {
+      "id": "quiet_hours",
+      "label": "Quiet hours",
+      "type": "string",
+      "default": "",
+      "placeholder": "22:00-07:00",
+      "help_text": "Optional. A time range in your timezone, such as 22:00-07:00, when Discord posts shouldn't wake you. Leave blank to turn it off. Tests you start yourself always post normally.",
+      "section": "sec_discord"
+    },
+    {
+      "id": "quiet_mode",
+      "label": "During quiet hours",
+      "type": "select",
+      "default": "silent",
+      "options": [
+        {
+          "value": "silent",
+          "label": "Post without a notification"
+        },
+        {
+          "value": "hold",
+          "label": "Hold alerts until morning"
+        }
+      ],
+      "help_text": "'Post without a notification' sends everything as usual, but silently. 'Hold alerts until morning' also sends results silently, but keeps alerts for one post when quiet hours end, showing which alerts have cleared.",
+      "section": "sec_discord"
+    },
+    {
       "id": "sec_alerts",
       "label": "Alerts",
       "type": "section",
@@ -432,6 +467,15 @@
       "type": "number",
       "placeholder": "Not set",
       "help_text": "Optional. The upload speed your internet plan promises, in Mbps. Each result then shows its share, such as '51% of plan', in Discord, the popup and Status. Through a VPN, 85 to 95% is normal.",
+      "section": "sec_alerts"
+    },
+    {
+      "id": "stream_mbps",
+      "label": "Stream bitrate (Mbps)",
+      "type": "number",
+      "default": 8,
+      "placeholder": "8",
+      "help_text": "Used to estimate how many streams your connection can carry, shown as 'Room for' in results, Status and the summaries. 8 Mbps suits most HD channels; use about 20 for 4K. Set 0 to hide it.",
       "section": "sec_alerts"
     },
     {
@@ -508,6 +552,14 @@
       "type": "number",
       "placeholder": "Off",
       "help_text": "Posts to Discord when Dispatcharr logs this many buffering events within an hour, together with the latest speedtest, so you can tell whether your connection was the problem. At most one alert an hour.",
+      "section": "sec_alerts"
+    },
+    {
+      "id": "watch_outages",
+      "label": "Alert: outages",
+      "type": "boolean",
+      "default": false,
+      "help_text": "Checks every minute that Dispatcharr can reach the internet, with a quick connection to 1.1.1.1, 8.8.8.8 and 9.9.9.9 (no test traffic). When none answer for 2 minutes, the outage is recorded and shown in Status and the summaries, and Discord gets a post when the connection is back. Scheduled tests are skipped during an outage.",
       "section": "sec_alerts"
     },
     {

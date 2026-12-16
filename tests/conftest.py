@@ -161,6 +161,7 @@ class Env:
 
         ps._get_redis_client = lambda logger: self.redis
         ps._run_speedtest = fake_speedtest
+        ps._online = lambda *args, **kwargs: True  # the outage check never touches the network
         ps._real_prewarm_cli = ps._prewarm_cli
         ps._prewarm_cli = lambda logger, settings: None  # tests opt in via _real_prewarm_cli
         ps._STARTUP_DELAY = 0.05

@@ -34,8 +34,8 @@ Packet Slapper runs the official Ookla Speedtest CLI from inside Dispatcharr, so
 - **Testing on demand or on a schedule.** Run a test whenever you like, or schedule tests every few minutes or hours, or at set times. By default, scheduled tests are skipped while someone is watching or a recording is running.
 - **More than download and upload.** Each result also includes ping, jitter, packet loss, loaded ping, a bufferbloat grade from A+ to F, the server used and the exit IP.
 - **Results in context.** Each result is compared with your usual numbers and your internet plan, and shows Dispatcharr's own traffic and any recent buffering.
-- **The bigger picture.** A weekly summary in Discord, the time of day your connection is slowest, and a trend of recent tests in **Status**.
-- **Reliable alerts.** Alerts cover the VPN, speed, connection quality and buffering. By default, a scheduled test that trips an alert is repeated 5 minutes later, and the alert is sent only if the second test confirms it.
+- **The bigger picture.** A weekly summary and a monthly report in Discord, a log of outages, how many streams your connection can carry, the time of day your connection is slowest, and a trend of recent tests in **Status**.
+- **Reliable alerts.** Alerts cover the VPN, speed, connection quality and buffering. By default, a scheduled test that trips an alert is repeated 5 minutes later, and the alert is sent only if the second test confirms it. Quiet hours keep Discord from waking you at night.
 - **Diagnostic tools.** **Find MTU** detects an MTU that is set too high, and **Find servers** lets you pin tests to a nearby server.
 - **Optional integrations.** Results can be posted to Discord and published as Prometheus metrics through the Dispatcharr Exporter.
 
@@ -79,7 +79,7 @@ When you enable Packet Slapper, or update to a version that needs a new permissi
 | Run a persistent background service | The scheduler |
 | Run background tasks | Running tests and **Find MTU** on Dispatcharr's task queue |
 | Run host processes | Running the Speedtest CLI |
-| Access external network services | Downloading the Speedtest CLI, running speedtests, posting to Discord and sending **Find MTU**'s pings to 1.1.1.1 or 8.8.8.8 |
+| Access external network services | Downloading the Speedtest CLI, running speedtests, posting to Discord, sending **Find MTU**'s pings to 1.1.1.1 or 8.8.8.8, and checking for outages if you turn that on |
 | Use live proxy internals | Checking whether anyone is watching, so scheduled tests can be skipped, and reading Dispatcharr's stream counters to report its own traffic during a test |
 
 Packet Slapper only reads Dispatcharr's live proxy data; it never changes it.
@@ -137,6 +137,12 @@ If you enter the speeds your plan promises in **Internet download speed** and **
 
 If Dispatcharr is streaming while a test runs, the result shows how much data it was moving at the same time, for example "↓ 8.1 Mbps from providers · ↑ 12.4 Mbps to remote viewers". Channels being watched are downloaded from your providers and compete with the test's download, while viewers outside your home use your upload. Viewers on your local network do not use your internet connection, so they are not counted. This helps you tell a busy connection apart from a slow one.
 
+### Room for viewers
+
+Each result shows roughly how many streams the connection can carry, for example "↑ 4 remote viewers · ↓ 91 provider streams at 8 Mbps each, keeping 20% spare". Remote viewers (↑) use your upload, and channels from your providers (↓) use your download, so the two numbers can be very different. 20% is kept spare for everything else on the connection. **Status** shows the same estimate based on your usual numbers, and the weekly summary and monthly report show it based on their averages.
+
+The estimate uses **Stream bitrate (Mbps)** under **Alerts**, which is 8 Mbps by default. That suits most HD channels; for 4K, use about 20. Set it to 0 to hide the estimate.
+
 ### Recent buffering
 
 Dispatcharr records an event each time a channel buffers. **Status** and each result show how often this happened in the last hour, for example "Buffering 3× in the last hour (ESPN 2, CNN 1)". If buffering coincides with a slow or bloated connection, the connection is the likely cause. If the connection looks fine, the provider is the more likely cause.
@@ -153,11 +159,21 @@ Packet Slapper groups your tests from the last 14 days into four parts of the da
 
 ### Weekly summary
 
-Turn on **Weekly summary** under **Discord** to get a post every Monday at 09:00 in your timezone, covering the week from Monday to Sunday. It shows the average, lowest and highest download, upload and ping, packet loss, how many tests ran, were skipped or failed, the alerts that were triggered, the change from the week before and the time of day your connection is slowest. If Dispatcharr isn't running at 09:00, the summary is posted as soon as it is.
+Turn on **Weekly summary** under **Discord** to get a post every Monday at 09:00 in your timezone, covering the week from Monday to Sunday. It shows the average, lowest and highest download, upload and ping, packet loss, how many tests ran, were skipped or failed, the alerts that were triggered, the change from the week before and the time of day your connection is slowest. If Dispatcharr isn't running at 09:00, the summary is posted as soon as it is. The summary also lists the week's outages and the number of streams the connection can carry.
+
+### Monthly report
+
+Turn on **Monthly report** under **Discord** to get a report on the past month on the 1st at 09:00 in your timezone. Along with the month's averages, lows and highs, it shows how often download and upload reached at least 80% of your plan's speeds, for example "80% of plan in 94% of tests", along with outages, failed tests, tests with alerts and the time of day your connection is slowest. This is useful when you contact your ISP. The percentages of your plan appear once you enter your plan's speeds.
+
+The report is built from daily totals that Packet Slapper keeps for 92 days. **Reset usual numbers** does not clear them.
+
+### Outages
+
+With **Alert: outages** turned on, Packet Slapper makes a quick connection every minute to 1.1.1.1, 8.8.8.8 or 9.9.9.9 to check that it can reach the internet. The connection is closed as soon as it opens, so no data is sent. When none of them answer for 2 minutes in a row, Packet Slapper records an outage and skips scheduled tests until the connection is back. Discord then gets a post such as "Connection down 02:04 to 02:19 (15m)". **Status** shows an outage in progress, or the number of outages in the last 7 days and when the last one happened. The weekly summary and the monthly report list them too. This is off by default; to turn it on, turn on **Alert: outages** under **Alerts**.
 
 ## Alerts
 
-Alerts appear in the popup and in **Status**, and are highlighted in Discord. The buffering alert is the exception: it is a separate Discord post. To receive Discord posts only when an alert starts, changes or clears, set **Discord posts** to **Only alerts and recoveries**.
+Alerts appear in the popup and in **Status**, and are highlighted in Discord. The buffering and outage alerts are the exceptions: each is a separate Discord post. To receive Discord posts only when an alert starts, changes or clears, set **Discord posts** to **Only alerts and recoveries**.
 
 Each alert has its own setting under **Alerts**. See [Settings](#settings) for the defaults.
 
@@ -170,6 +186,7 @@ Each alert has its own setting under **Alerts**. See [Settings](#settings) for t
 | Bufferbloat grade | The grade is worse than the one you choose. |
 | Far off your usual numbers | Download or upload is below 60% of your usual speed, ping is more than double your usual ping and more than 30 ms above it, or packet loss is at least 2 percentage points above your usual loss. |
 | Buffering | Channels have buffered at least as many times as you set within the last hour. Packet Slapper then posts to Discord with the latest speedtest result, at most once an hour. |
+| Outages | The connection was down for 2 minutes or more. Packet Slapper posts to Discord when it is back. See [Outages](#outages). |
 
 ### VPN check
 
@@ -185,6 +202,15 @@ This setting is on by default. When a scheduled test trips a new alert, Packet S
 
 VPN alerts and failed tests are always reported immediately, as are the results of **Run speedtest now**.
 
+### Quiet hours
+
+To keep Discord from waking you at night, enter a time range in **Quiet hours** under **Discord**, for example `22:00-07:00`, in your timezone. Then choose what happens during quiet hours in **During quiet hours**:
+
+- **Post without a notification**: everything is posted as usual, but silently. Posts show up in the channel without a notification on your phone.
+- **Hold alerts until morning**: results are posted silently, and alerts wait until quiet hours end. Then a single post lists them with the time each one started and whether it has cleared, for example "⚠ 02:14 · Download 150 Mbps is below your 200 Mbps alert. (cleared by 02:45)". An alert that is still active is marked "(still happening)".
+
+Tests you start yourself with **Run** always post normally. **Status** shows your quiet hours and how many alerts are being held.
+
 ## Tools
 
 Packet Slapper's actions are listed on its plugin page, each in its own box with a button.
@@ -192,12 +218,12 @@ Packet Slapper's actions are listed on its plugin page, each in its own box with
 | Action | Button | What it does |
 | --- | --- | --- |
 | **Run speedtest now** | **Run** | Runs a test and shows its progress. |
-| **Status** | **Show** | Shows the schedule, the next test, the last result, your usual numbers, the trend of recent tests, the time of day your connection is slowest, the next weekly summary, the last MTU check, recent buffering, any pending recheck and any active alerts. |
+| **Status** | **Show** | Shows the schedule, the next test, the last result, your usual numbers, the trend of recent tests, the number of streams the connection can carry, the time of day your connection is slowest, the next weekly summary and monthly report, outages, quiet hours, the last MTU check, recent buffering, any pending recheck and any active alerts. |
 | **Check active streams** | **Check** | Shows whether anyone is watching or a DVR recording is running or about to start. These are the checks the scheduler makes before skipping a test. |
 | **Find servers** | **Find** | Lists the Ookla servers nearest to Dispatcharr's connection, so you can choose one to use for every test. |
 | **Find MTU** | **Find** | Checks whether large packets can pass through the connection, and recommends an MTU if they cannot. |
 | **Send test message** | **Send** | Posts a test message to your Discord webhook without running a test. |
-| **Reset usual numbers** | **Reset** | After you confirm, clears the saved results behind your usual numbers, the trend and the weekly summary. Use it after changing your plan, ISP or VPN provider. |
+| **Reset usual numbers** | **Reset** | After you confirm, clears the saved results behind your usual numbers, the trend and the weekly summary. The daily totals for the monthly report are kept. Use it after changing your plan, ISP or VPN provider. |
 
 ### Find servers
 
@@ -239,6 +265,9 @@ Every setting, grouped as on the settings page.
 | Discord posts | Every result | Every result with alerts highlighted, or only alerts and recoveries. |
 | Include exit IP in Discord posts | Off | The exit IP is always shown in Dispatcharr. |
 | Weekly summary | Off | Posts a summary of the past week every Monday at 09:00 in your timezone. |
+| Monthly report | Off | Posts a report on the past month on the 1st at 09:00 in your timezone. |
+| Quiet hours | Empty | A time range such as `22:00-07:00`. Leave empty to turn it off. |
+| During quiet hours | Post without a notification | Or **Hold alerts until morning**. See [Quiet hours](#quiet-hours). |
 
 ### Alerts settings
 
@@ -246,12 +275,14 @@ Every setting, grouped as on the settings page.
 | --- | --- | --- |
 | Alert: VPN check | Auto | **Auto**, **Always expect a VPN** or **Off**. |
 | Internet download speed and Internet upload speed | Empty | Your plan's speeds in Mbps, used to show each result as a share of your plan. |
+| Stream bitrate (Mbps) | 8 | Used for the **Room for** estimate. Set 0 to hide it. |
 | Alert: download below and Alert: upload below (Mbps) | Empty | No alert when empty or 0. |
 | Alert: packet loss above (%) | Empty | No alert when empty or 0. |
 | Alert: loaded ping above (ms) | Empty | Uses the ping while downloading. No alert when empty or 0. |
 | Alert: bufferbloat grade worse than | Off | Choose A, B, C or D. |
 | Alert: far off your usual numbers | Off | |
 | Alert: buffering per hour | Empty | No alert when empty or 0. |
+| Alert: outages | Off | Checks the connection every minute. See [Outages](#outages). |
 | Recheck before alerting | On | Applies to scheduled tests only. |
 
 ### Speedtest server and CLI settings
