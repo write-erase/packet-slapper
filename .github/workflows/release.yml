@@ -3,13 +3,15 @@ name: Release zip
 # Publish a release on GitHub as usual (tag vX.Y.Z). This workflow then checks the version,
 # runs the tests, builds packet-slapper.zip and attaches it to that release, which is the
 # file the Dispatcharr Plugin Hub downloads. Re-run the workflow to replace the zip.
+#
+# Two jobs, so the token that can change the repository is never around while packages are
+# installed or code runs: "build" only reads; "attach" only uploads the finished zip.
 
 on:
   release:
     types: [published]
 
-permissions:
-  contents: write
+permissions: {}
 
 env:
   # Dispatcharr names an imported plugin after the folder that holds plugin.py. Every
@@ -18,14 +20,19 @@ env:
   # unconfigured copy instead of updating the existing one.
   ZIP_FOLDER: packet-slapper-main
   ZIP_NAME: packet-slapper.zip
+  # Passed to scripts as a variable, never pasted into them, so no tag name can run as a command.
+  TAG: ${{ github.event.release.tag_name }}
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.event.release.tag_name }}
+          persist-credentials: false
 
       - uses: actions/setup-python@v6
         with:
@@ -33,10 +40,9 @@ jobs:
 
       - name: Tag matches plugin.json version
         run: |
-          tag="${{ github.event.release.tag_name }}"
           version=$(python -c "import json; print(json.load(open('plugin.json'))['version'])")
-          if [ "${tag#v}" != "$version" ]; then
-            echo "::error::Release tag $tag does not match plugin.json version $version"
+          if [ "${TAG#v}" != "$version" ]; then
+            echo "::error::Release tag $TAG does not match plugin.json version $version"
             exit 1
           fi
 
@@ -54,7 +60,25 @@ jobs:
           unzip -l "$ZIP_NAME"
           unzip -l "$ZIP_NAME" | grep -q " $ZIP_FOLDER/plugin.py$" || { echo "::error::plugin.py missing from zip"; exit 1; }
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-zip
+          path: ${{ env.ZIP_NAME }}
+          if-no-files-found: error
+          retention-days: 1
+
+  attach:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-zip
+
       - name: Attach to release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" "$ZIP_NAME" --clobber
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$TAG" "$ZIP_NAME" --clobber

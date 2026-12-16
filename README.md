@@ -318,7 +318,7 @@ Packet Slapper accepts Ookla's license and GDPR terms on your behalf when it run
 
 ## JSON webhook
 
-To use Packet Slapper's results in Home Assistant, n8n or a similar tool, enter its webhook address in **JSON webhook URL** under **JSON webhook**. Both `https://` and `http://` addresses work, so a Home Assistant webhook on your network, such as `http://homeassistant.local:8123/api/webhook/packet-slapper`, can be used directly. If the tool checks for a token, enter it in **JSON webhook secret**; it is sent as `Authorization: Bearer <secret>`.
+To use Packet Slapper's results in Home Assistant, n8n or a similar tool, enter its webhook address in **JSON webhook URL** under **JSON webhook**. Both `https://` and `http://` addresses work, so a Home Assistant webhook on your network, such as `http://homeassistant.local:8123/api/webhook/packet-slapper`, can be used directly. If the tool checks for a token, enter it in **JSON webhook secret**; it is sent as `Authorization: Bearer <secret>`. Use an `https://` address when you set a secret, because with `http://` the secret travels unencrypted.
 
 Packet Slapper then sends a POST request with a JSON body for each of these events:
 
@@ -362,7 +362,7 @@ Unlike Discord, the JSON webhook receives every result, whatever **Discord posts
 }
 ```
 
-`text` holds the same information as the Discord post, as plain text. `alerts` lists the alerts the event triggered, and `cleared` the alerts that ended. The exit IP is included in `data` only if **Include exit IP in Discord posts** is on. If the webhook cannot be reached, the error is written to the Dispatcharr log; Discord posts are not affected.
+`text` holds the same information as the Discord post, as plain text. `alerts` lists the alerts the event triggered, and `cleared` the alerts that ended. The exit IP is included in `data` only if **Include exit IP in Discord posts** is on. If the webhook cannot be reached, the error is written to the Dispatcharr log; Discord posts are not affected. Packet Slapper does not follow a webhook URL that redirects to another address: nothing is delivered, the secret is never passed on, and the log asks you to update the URL.
 
 ## Prometheus
 

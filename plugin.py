@@ -19,12 +19,14 @@ import struct
 import logging
 import os
 import platform
+import re
 import subprocess
 import tarfile
 import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from datetime import datetime, timezone
@@ -429,12 +431,25 @@ def _prewarm_cli(logger, settings):
         logger.warning(f"Packet Slapper: could not pre-install the Speedtest CLI ({exc}); will retry on the first run")
 
 
+_CLI_ENV_KEEP = (
+    "PATH", "HOME", "LANG", "LANGUAGE", "TZ", "TMPDIR",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
+    "SSL_CERT_FILE", "SSL_CERT_DIR",
+)
+_DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+
 def _cli_env():
-    """The CLI keeps its config under $HOME; fall back to our data dir if HOME isn't writable."""
-    env = dict(os.environ)
+    """Only what the CLI needs: the search path, home, language and timezone, and any proxy or
+    certificate settings. Dispatcharr's other variables (database password, secret key and the
+    like) stay out of a third-party program. The CLI keeps its config under $HOME; it falls
+    back to our data dir if HOME isn't writable."""
+    env = {k: v for k, v in os.environ.items() if k in _CLI_ENV_KEEP or k.startswith("LC_")}
+    env.setdefault("PATH", _DEFAULT_PATH)
     home = env.get("HOME") or os.path.expanduser("~")
     if not (home and os.path.isdir(home) and os.access(home, os.W_OK)):
-        env["HOME"] = PLUGIN_DATA_DIR
+        home = PLUGIN_DATA_DIR
+    env["HOME"] = home
     return env
 
 
@@ -532,18 +547,45 @@ def _server_label(srv):
     return f"{name}, {location}" if location else name
 
 
+_MD_SPECIAL = "\\*_~`|[]#"  # < and @ are left alone: allowed_mentions stops any ping
+_DISCORD_TEXT_KEYS = ("server_name", "server_location", "server_country", "server_host", "isp",
+                      "interface_name", "buffering")
+
+
+def _md(text):
+    """Text from outside Packet Slapper (provider channel names, Ookla's server and ISP names,
+    error messages) made safe for Discord: Markdown characters are escaped, so a name can't
+    turn into a link or a heading, and line breaks become spaces."""
+    text = " ".join(str(text).split("\n")).replace("\r", " ")
+    return "".join(f"\\{ch}" if ch in _MD_SPECIAL else ch for ch in text)
+
+
+def _unmd(text):
+    """_md undone, for the few places Discord shows text as is (embed footers)."""
+    return re.sub(r"\\([" + re.escape(_MD_SPECIAL) + r"])", r"\1", str(text))
+
+
+def _discord_safe(s):
+    """A copy of a result summary with every outside text escaped for Discord."""
+    s = dict(s)
+    for key in _DISCORD_TEXT_KEYS:
+        if isinstance(s.get(key), str):
+            s[key] = _md(s[key])
+    return s
+
+
 def _discord_servers_payload(servers, pinned, style):
     """The full server list for Discord, one server per line, pinned one starred."""
     locations = {str(srv.get("location") or "").strip() for srv in servers}
     shared = locations.pop() if len(locations) == 1 and "" not in locations else None
     lines = []
     for srv in servers:
-        name = _clip(str(srv.get("name") or "Unknown").strip(), 60) if shared else _clip(_server_label(srv), 80)
+        name = _md(_clip(str(srv.get("name") or "Unknown").strip(), 60) if shared else _clip(_server_label(srv), 80))
         line = f"`{srv.get('id')}`  {name}"
         if pinned and str(srv.get("id")) == pinned:
             line = f"\u2605 {line} (pinned)"
         lines.append(line)
-    title = "Nearest Ookla servers" + (f" ({shared})" if shared else "")
+    title = "Nearest Ookla servers" + (f" ({_md(shared)})" if shared else "")
     hint = "Put an ID in 'Speedtest server ID' to pin it."
     if pinned and not any(str(srv.get("id")) == pinned for srv in servers):
         hint = f"Pinned server {pinned} isn't in this list. " + hint
@@ -794,8 +836,8 @@ def _summarize_result(result, tz_name):
     interface = result.get("interface") or {}
     exit_ip = str(interface.get("externalIp") or "").strip() or None
     result_url = str((result.get("result") or {}).get("url") or "").strip()
-    if not result_url.startswith("https://"):
-        result_url = None  # only ever link to a real https result page
+    if not re.fullmatch(r"https://(www\.)?speedtest\.net/result/[A-Za-z0-9/._-]+", result_url):
+        result_url = None  # only ever link to a real speedtest.net result page
     summary = {
         "download_mbps": round(_num((result.get("download") or {}).get("bandwidth")) / 125000, 2),
         "upload_mbps": round(_num((result.get("upload") or {}).get("bandwidth")) / 125000, 2),
@@ -1671,7 +1713,7 @@ def _held_line(h, settings, active_codes):
     if h.get("kind") == "outage":
         return f"{_SYM['outage']} {h['text']}"
     if h.get("kind") == "cleared":
-        return f"\u2705 {when} \u00b7 {h['text']}"
+        return f"\u2705 {when} \u00b7 {_md(h['text'])}"
     status = ""
     if h.get("kind") == "alert" and h.get("codes"):
         if h.get("cleared_at"):
@@ -1680,7 +1722,7 @@ def _held_line(h, settings, active_codes):
             status = " (still happening)"
         else:
             status = " (cleared)"
-    return f"\u26a0 {when} \u00b7 {h['text']}{status}"
+    return f"\u26a0 {when} \u00b7 {_md(h['text'])}{status}"
 
 
 def _held_payload(held, settings, active_codes, style):
@@ -2278,6 +2320,7 @@ def _dress_for_discord(payload):
     body = {"content": payload} if isinstance(payload, str) else json.loads(json.dumps(payload))
     body.setdefault("username", "Packet Slapper")
     body.setdefault("avatar_url", _LOGO_URL)
+    body["allowed_mentions"] = {"parse": []}  # nothing in a post can ping anyone
     if isinstance(body.get("content"), str):
         body["content"] = body["content"].translate(_DISCORD_ARROWS)
     for embed in body.get("embeds") or []:
@@ -2345,8 +2388,8 @@ def _discord_embed(s, include_ip=False):
     if s.get("usual"):
         fields.append({"name": _label("usual", "Compared with usual"), "value": _clip(_usual_text(s, "\n"), 500), "inline": False})
 
-    where = str(s.get("server_location") or "").split(",")[0].strip()
-    footer = f"{_clip(str(s.get('server_name') or ''), 60)}" + (f", {_clip(where, 60)}" if where else "")
+    where = _unmd(str(s.get("server_location") or "").split(",")[0].strip())
+    footer = f"{_clip(_unmd(s.get('server_name') or ''), 60)}" + (f", {_clip(where, 60)}" if where else "")
     embed = {
         "title": "Speedtest result",
         "color": 0x2ECC71,
@@ -2381,10 +2424,12 @@ def _discord_include_ip(settings):
 
 
 def _discord_result_payload(s, style, include_ip=False):
+    s = _discord_safe(s)
     return _format_discord_message(s, include_ip) if style == "plain" else _discord_embed(s, include_ip)
 
 
 def _discord_error_payload(message, style):
+    message = _md(message)
     if style == "plain":
         return f"\u274c Speedtest failed: {_clip(message, 1900)}"
     return {"embeds": [{"title": "\u274c Speedtest failed", "description": _clip(message, 1500), "color": 0xE74C3C}]}
@@ -2423,10 +2468,14 @@ def _post_to_discord(webhook_url, payload, logger, silent=False):
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=15):  # noqa: S310 - user-supplied webhook, by design
-            pass
+        with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310 - user-supplied webhook, by design
+            if _redirected(webhook_url, resp, "Discord webhook", logger):
+                return False
         return True
     except urllib.error.HTTPError as exc:
+        if 300 <= exc.code < 400:
+            _redirected(webhook_url, exc, "Discord webhook", logger)
+            return False
         try:
             detail = exc.read().decode("utf-8", "replace")[:200]
         except Exception:
@@ -2451,7 +2500,6 @@ def _json_webhook_url(settings):
 
 def _strip_md(text):
     """Discord's plain-text formatting removed: '**bold**', '> ' quotes, `code` and <links>."""
-    import re
     lines = []
     for line in str(text).split("\n"):
         line = line[2:] if line.startswith("> ") else line
@@ -2468,20 +2516,40 @@ def _post_json(url, body, logger, secret=""):
         logger.error("Packet Slapper: the JSON webhook URL must start with http:// or https://")
         return False
     headers = {"Content-Type": "application/json", "User-Agent": _user_agent()}
-    if secret:
-        headers["Authorization"] = f"Bearer {secret}"
     req = urllib.request.Request(url, data=json.dumps(body, default=str).encode("utf-8"),
                                  headers=headers, method="POST")
+    if secret:
+        # An unredirected header is never passed on to the address a redirect points to.
+        req.add_unredirected_header("Authorization", f"Bearer {secret}")
     try:
-        with urllib.request.urlopen(req, timeout=_JSON_TIMEOUT):  # noqa: S310 - user-supplied webhook, by design
-            pass
+        with urllib.request.urlopen(req, timeout=_JSON_TIMEOUT) as resp:  # noqa: S310 - user-supplied webhook, by design
+            if _redirected(url, resp, "JSON webhook", logger):
+                return False
         return True
     except urllib.error.HTTPError as exc:
+        if 300 <= exc.code < 400:
+            _redirected(url, exc, "JSON webhook", logger)
+            return False
         logger.error(f"Packet Slapper: the JSON webhook rejected the post (HTTP {exc.code})")
         return False
     except Exception as exc:
         logger.error(f"Packet Slapper: failed to post to the JSON webhook: {exc}")
         return False
+
+
+def _redirected(url, resp, what, logger):
+    """True, with an error in the log, when a webhook post was redirected somewhere else.
+    Python follows a redirect by asking the new address with no body and no secret, so
+    nothing was delivered; the URL needs updating to the address it now points to."""
+    final = resp.geturl() if hasattr(resp, "geturl") else url
+    code = getattr(resp, "code", None) or getattr(resp, "status", None)
+    if final == url and not (isinstance(code, int) and 300 <= code < 400):
+        return False
+    target = urllib.parse.urlsplit(final).hostname or "another address"
+    where = "" if final == url else f" to {target}"
+    logger.error(f"Packet Slapper: the {what} URL redirects{where}, so nothing was delivered and no secret "
+                 "was passed on. Update the URL to the address it redirects to.")
+    return True
 
 
 def _alert_list(alerts):
@@ -2715,6 +2783,7 @@ def _check_buffering_alert(settings, logger, client):
             return False
     total, channels = buffering
     what = _fmt_buffering(total, channels, limit=5)
+    what_md = _fmt_buffering(total, [(_md(name), count) for name, count in channels], limit=5)
     last = _load_last_run(logger) or {}
     if last.get("at"):
         age = now - last["at"]
@@ -2726,11 +2795,11 @@ def _check_buffering_alert(settings, logger, client):
         test = "No speedtest yet; Run speedtest now checks the connection."
     logger.warning(f"Packet Slapper: buffering {what} | {test}")
     if _discord_style(settings) == "plain":
-        payload = f"\u26a0 **Buffering in Dispatcharr:** {what}\n{test}"
+        payload = f"\u26a0 **Buffering in Dispatcharr:** {what_md}\n{test}"
     else:
         payload = {"embeds": [{
             "title": "\u26a0 Buffering in Dispatcharr",
-            "description": _clip(f"{what}\n\n{test}", 1500),
+            "description": _clip(f"{what_md}\n\n{test}", 1500),
             "color": 0xF39C12,
         }]}
     _send(settings, payload, logger, alert=True, held=[{"kind": "event", "text": f"Buffering in Dispatcharr: {what}"}])
@@ -3027,16 +3096,17 @@ def _discord_post_mode(settings):
     return "alerts" if str(settings.get("discord_post_mode") or "every").lower() == "alerts" else "every"
 
 
-def _alert_payload(payload, alerts, cleared, style, notes=()):
+def _alert_payload(payload, alerts, cleared, style, notes=(), escape=True):
     """Mark a result post as an alert (or a recovery), with any notes (about a recheck) below.
-    Returns the payload unchanged when there's nothing to add."""
+    Returns the payload unchanged when there's nothing to add. escape: Discord Markdown."""
     if not alerts and not cleared and not notes:
         return payload
+    md = _md if escape else str
     lines = []
     if alerts:
-        lines += [f"\u26a0 {detail}" for _, detail in alerts.values()]
+        lines += [f"\u26a0 {md(detail)}" for _, detail in alerts.values()]
     if cleared:
-        names = ", ".join(short for short, _ in cleared.values())
+        names = ", ".join(short for short, _ in cleared.values())  # our own short names
         lines.append(f"\u2705 Back to normal ({names})" if not alerts else f"\u2705 Cleared: {names}")
     lines += list(notes)
     if style == "plain":
@@ -3198,7 +3268,7 @@ def _execute_run(settings, logger, manual=False, progress=None):
                        alert=bool(alerts or cleared), manual=manual, held=held, cleared=cleared)
     _save_alert_state(logger, alerts, previous)
     plain = _format_discord_message(summary, _discord_include_ip(settings))
-    _notify_json(settings, "result", logger, text=_alert_payload(plain, alerts, cleared, "plain", notes),
+    _notify_json(settings, "result", logger, text=_alert_payload(plain, alerts, cleared, "plain", notes, escape=False),
                  data=dict(summary, manual=manual), alerts=alerts, cleared=cleared)
     if posted == "held":
         ui_message += " | Discord: held for the morning (quiet hours)"
