@@ -130,13 +130,14 @@ def test_weekly_post_looks_like_the_result_card(w):
     assert e["title"] == "Weekly summary" and e["description"] == "Mon Dec 7 to Sun Dec 13"
     names = [f["name"].replace(" ", " ") for f in e["fields"]]
     assert names == ["↓ Download", "↑ Upload", "◷ Ping", "⊘ Packet loss", "≡ Tests", "◎ Alerts",
-                     "▤ Compared with the week before", "⊙ When it's slowest"]
+                     "▤ Compared with the week before", "⊞ Room for",
+                     "⊙ When it's slowest"]
     download = e["fields"][0]["value"].split("\n")
     assert download[0].startswith("avg ") and download[1].startswith("low ") and download[3].endswith("% of plan")
     assert e["fields"][4]["value"] == "29 run\n1 skipped · 1 failed\n​"
     assert e["fields"][5]["value"] == "1 test\nupload below 30 Mbps ×1\n\u200b"
     assert e["fields"][6]["value"].startswith("↓ −1% · ↑ ")
-    assert "evening (6 PM to midnight)" in e["fields"][7]["value"]
+    assert "evening (6 PM to midnight)" in e["fields"][8]["value"]
     assert e["footer"]["text"] == "Week of Dec 7"
 
 
