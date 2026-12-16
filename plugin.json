@@ -379,7 +379,7 @@
       "label": "Include exit IP in Discord posts",
       "type": "boolean",
       "default": false,
-      "help_text": "Adds the public IP the test went out through, under ISP. It always shows in Dispatcharr. Leave off if others can read the channel.",
+      "help_text": "Adds the public IP the test went out through, under ISP. It always shows in Dispatcharr. Leave off if others can read the channel. Also applies to the JSON webhook.",
       "section": "sec_discord"
     },
     {
@@ -424,6 +424,32 @@
       ],
       "help_text": "'Post without a notification' sends everything as usual, but silently. 'Hold alerts until morning' also sends results silently, but keeps alerts for one post when quiet hours end, showing which alerts have cleared.",
       "section": "sec_discord"
+    },
+    {
+      "id": "sec_json",
+      "label": "JSON webhook",
+      "type": "section",
+      "collapsed": true
+    },
+    {
+      "id": "json_webhook_url",
+      "label": "JSON webhook URL",
+      "type": "string",
+      "input_type": "password",
+      "default": "",
+      "placeholder": "https://… or http://homeassistant.local:8123/api/webhook/…",
+      "help_text": "Optional. Sends every event as JSON to this URL, for Home Assistant, n8n and similar tools: each result, failed tests, buffering, outages, the weekly summary and the monthly report. It gets every result whatever Discord posts is set to, and nothing is held back during quiet hours. Leave blank to turn it off.",
+      "section": "sec_json"
+    },
+    {
+      "id": "json_webhook_secret",
+      "label": "JSON webhook secret",
+      "type": "string",
+      "input_type": "password",
+      "default": "",
+      "placeholder": "Not set",
+      "help_text": "Optional. Sent with each post as 'Authorization: Bearer <secret>', for tools that check it.",
+      "section": "sec_json"
     },
     {
       "id": "sec_alerts",

@@ -37,7 +37,7 @@ Packet Slapper runs the official Ookla Speedtest CLI from inside Dispatcharr, so
 - **The bigger picture.** A weekly summary and a monthly report in Discord, a log of outages, how many streams your connection can carry, the time of day your connection is slowest, and a trend of recent tests in **Status**.
 - **Reliable alerts.** Alerts cover the VPN, speed, connection quality and buffering. By default, a scheduled test that trips an alert is repeated 5 minutes later, and the alert is sent only if the second test confirms it. Quiet hours keep Discord from waking you at night.
 - **Diagnostic tools.** **Find MTU** detects an MTU that is set too high, and **Find servers** lets you pin tests to a nearby server.
-- **Optional integrations.** Results can be posted to Discord and published as Prometheus metrics through the Dispatcharr Exporter.
+- **Optional integrations.** Results can be posted to Discord, sent as JSON to Home Assistant, n8n and similar tools, and published as Prometheus metrics through the Dispatcharr Exporter.
 
 ## Contents
 
@@ -49,6 +49,7 @@ Packet Slapper runs the official Ookla Speedtest CLI from inside Dispatcharr, so
 - [Tools](#tools)
 - [Settings](#settings)
 - [The Speedtest CLI and privacy](#the-speedtest-cli-and-privacy)
+- [JSON webhook](#json-webhook)
 - [Prometheus](#prometheus)
 - [Updating from 1.x](#updating-from-1x)
 - [Development](#development)
@@ -79,7 +80,7 @@ When you enable Packet Slapper, or update to a version that needs a new permissi
 | Run a persistent background service | The scheduler |
 | Run background tasks | Running tests and **Find MTU** on Dispatcharr's task queue |
 | Run host processes | Running the Speedtest CLI |
-| Access external network services | Downloading the Speedtest CLI, running speedtests, posting to Discord, sending **Find MTU**'s pings to 1.1.1.1 or 8.8.8.8, and checking for outages if you turn that on |
+| Access external network services | Downloading the Speedtest CLI, running speedtests, posting to Discord and the JSON webhook, sending **Find MTU**'s pings to 1.1.1.1 or 8.8.8.8, and checking for outages if you turn that on |
 | Use live proxy internals | Checking whether anyone is watching, so scheduled tests can be skipped, and reading Dispatcharr's stream counters to report its own traffic during a test |
 
 Packet Slapper only reads Dispatcharr's live proxy data; it never changes it.
@@ -222,7 +223,7 @@ Packet Slapper's actions are listed on its plugin page, each in its own box with
 | **Check active streams** | **Check** | Shows whether anyone is watching or a DVR recording is running or about to start. These are the checks the scheduler makes before skipping a test. |
 | **Find servers** | **Find** | Lists the Ookla servers nearest to Dispatcharr's connection, so you can choose one to use for every test. |
 | **Find MTU** | **Find** | Checks whether large packets can pass through the connection, and recommends an MTU if they cannot. |
-| **Send test message** | **Send** | Posts a test message to your Discord webhook without running a test. |
+| **Send test message** | **Send** | Posts a test message to your Discord webhook and JSON webhook without running a test. |
 | **Reset usual numbers** | **Reset** | After you confirm, clears the saved results behind your usual numbers, the trend and the weekly summary. The daily totals for the monthly report are kept. Use it after changing your plan, ISP or VPN provider. |
 
 ### Find servers
@@ -263,11 +264,18 @@ Every setting, grouped as on the settings page.
 | Discord webhook URL | Empty | Leave empty to turn off Discord posts. |
 | Discord message style | Embed | A colored embed card or plain text. |
 | Discord posts | Every result | Every result with alerts highlighted, or only alerts and recoveries. |
-| Include exit IP in Discord posts | Off | The exit IP is always shown in Dispatcharr. |
+| Include exit IP in Discord posts | Off | Also applies to the JSON webhook. The exit IP is always shown in Dispatcharr. |
 | Weekly summary | Off | Posts a summary of the past week every Monday at 09:00 in your timezone. |
 | Monthly report | Off | Posts a report on the past month on the 1st at 09:00 in your timezone. |
 | Quiet hours | Empty | A time range such as `22:00-07:00`. Leave empty to turn it off. |
 | During quiet hours | Post without a notification | Or **Hold alerts until morning**. See [Quiet hours](#quiet-hours). |
+
+### JSON webhook settings
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| JSON webhook URL | Empty | Leave empty to turn it off. See [JSON webhook](#json-webhook). |
+| JSON webhook secret | Empty | Sent as `Authorization: Bearer <secret>` when set. |
 
 ### Alerts settings
 
@@ -307,6 +315,54 @@ If the Speedtest CLI is not installed yet, Packet Slapper downloads it from `ins
 The Speedtest CLI, your results from the last 15 days and the last exit IP are stored in the data folder that Dispatcharr provides for the plugin, normally `/data/plugins/_data/packet-slapper`, so they are kept when the plugin is updated. When you uninstall the plugin, Dispatcharr asks whether to keep or delete this folder.
 
 Packet Slapper accepts Ookla's license and GDPR terms on your behalf when it runs the Speedtest CLI. Ookla's terms and privacy policy therefore apply to every test, and results are sent to Ookla as they are for any speedtest.
+
+## JSON webhook
+
+To use Packet Slapper's results in Home Assistant, n8n or a similar tool, enter its webhook address in **JSON webhook URL** under **JSON webhook**. Both `https://` and `http://` addresses work, so a Home Assistant webhook on your network, such as `http://homeassistant.local:8123/api/webhook/packet-slapper`, can be used directly. If the tool checks for a token, enter it in **JSON webhook secret**; it is sent as `Authorization: Bearer <secret>`.
+
+Packet Slapper then sends a POST request with a JSON body for each of these events:
+
+| Event | Sent when |
+| --- | --- |
+| `result` | A test finishes, scheduled or manual. |
+| `test_failed` | A test fails. |
+| `buffering` | The buffering alert goes off. |
+| `outage` | The connection is back after an outage, if **Alert: outages** is on. |
+| `weekly_summary` | The weekly summary is due, if it is turned on. |
+| `monthly_report` | The monthly report is due, if it is turned on. |
+| `test_message` | You click **Send** in the **Send test message** box. |
+
+Unlike Discord, the JSON webhook receives every result, whatever **Discord posts** is set to, and nothing is held back during quiet hours. Each body says whether it was sent during quiet hours, so your automation can decide what to do. A result looks like this, shortened:
+
+```json
+{
+  "source": "packet_slapper",
+  "version": "2.6.0",
+  "event": "result",
+  "time": "2026-12-15T23:00:04+00:00",
+  "quiet_hours": false,
+  "text": "Packet Slapper speedtest\nServer: Example (Chicago, IL, United States)\n…",
+  "alerts": [{"code": "upload", "short": "↑<50", "detail": "Upload 41.8 Mbps is below your 50 Mbps alert."}],
+  "cleared": [],
+  "data": {
+    "download_mbps": 912.4,
+    "upload_mbps": 41.8,
+    "latency_ms": 9.12,
+    "jitter_ms": 0.71,
+    "packet_loss": 0.0,
+    "download_latency_ms": 45.2,
+    "upload_latency_ms": 120.4,
+    "bufferbloat_grade": "C",
+    "server_name": "Example",
+    "isp": "Example ISP",
+    "capacity": {"viewers": 4, "streams": 91, "per": 8.0},
+    "result_url": "https://www.speedtest.net/result/c/8f2e1c4a",
+    "manual": false
+  }
+}
+```
+
+`text` holds the same information as the Discord post, as plain text. `alerts` lists the alerts the event triggered, and `cleared` the alerts that ended. The exit IP is included in `data` only if **Include exit IP in Discord posts** is on. If the webhook cannot be reached, the error is written to the Dispatcharr log; Discord posts are not affected.
 
 ## Prometheus
 
