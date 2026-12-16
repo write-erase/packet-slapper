@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.6.2
+
+- Discord posts can no longer ping anyone: text from outside Packet Slapper, such as a provider's channel name, an Ookla server or ISP name or an error message, could have contained @everyone, @here or a role mention.
+- Text from outside Packet Slapper is shown in Discord exactly as written, so it can't add links or formatting to a post. The result link only ever points to a speedtest.net result page.
+- The Speedtest CLI now gets only the environment variables it needs (search path, home, language, timezone, and proxy and certificate settings), so Dispatcharr's other variables, such as database passwords and secret keys, stay out of it.
+- The JSON webhook secret is never passed on when the webhook URL redirects. A redirected Discord or JSON webhook post now counts as failed, and the log asks you to update the URL.
+
 ## 2.6.1
 
 - The outage check now opens its connection with the socket call that Dispatcharr checks against the plugin's permissions, so the plugin catalog's security scan passes. It works exactly as before.
