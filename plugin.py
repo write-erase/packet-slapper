@@ -1781,6 +1781,7 @@ _OUTAGE_TIMEOUT = 3.0
 _OUTAGE_FILE = "outages.json"
 _OUTAGE_NOW_FILE = "outage_now.json"
 _OUTAGE_KEEP = 92 * 86400
+_OUTAGE_GAP = 3 * 60             # checks further apart than this mean nobody was watching in between
 _outage_lock = threading.Lock()
 _outage_seen_up = {}             # this process has seen the connection work at least once
 
@@ -1826,25 +1827,31 @@ def _outage_tick(settings, logger, online=None, now=None):
     """One outage check. Returns "down" when an outage starts, the finished outage when it
     ends, or None. online is for tests."""
     if not _watch_outages(settings):
+        if _outage_now():
+            with _outage_lock:
+                _write_json_file(_OUTAGE_NOW_FILE, {}, logger)  # turned off: forget any outage in progress
         return None
     now = now or time.time()
     up = _online() if online is None else online
     with _outage_lock:
         state = _outage_now()
+        if state and now - state.get("last", state.get("start", now)) > _OUTAGE_GAP:
+            # Nothing was checked for a while (Dispatcharr stopped, or the check was off), so
+            # what happened in between is unknown: the outage ends at the last check that saw it.
+            _close_outage(state, state.get("last", state["start"]) + _OUTAGE_CHECK_SECONDS, logger)
+            state = {}
         if up:
             _outage_seen_up["yes"] = True
             if not state:
                 return None
             _write_json_file(_OUTAGE_NOW_FILE, {}, logger)
-            if state.get("fails", 0) < _OUTAGE_CONFIRM:
+            outage = _close_outage(state, now, logger)
+            if outage is None:
                 return None  # a blip, not an outage
-            outage = {"start": state["start"], "end": now}
-            outages = [o for o in _load_outages() if now - o["end"] <= _OUTAGE_KEEP] + [outage]
-            _write_json_file(_OUTAGE_FILE, outages, logger)
         else:
             if not _outage_seen_up.get("yes") and not state:
                 return None  # never seen it work: a firewall, not an outage
-            state = {"start": state.get("start") or now, "fails": state.get("fails", 0) + 1}
+            state = {"start": state.get("start") or now, "fails": state.get("fails", 0) + 1, "last": now}
             _write_json_file(_OUTAGE_NOW_FILE, state, logger)
             if state["fails"] == _OUTAGE_CONFIRM:
                 logger.warning(f"Packet Slapper: the connection looks down (since {_short_time(state['start'], settings)})")
@@ -1860,6 +1867,17 @@ def _outage_tick(settings, logger, online=None, now=None):
     _send(settings, payload, logger, alert=True, held=[{"kind": "outage", "text": text}])
     _notify_json(settings, "outage", logger, text=f"Connection is back. {text}",
                  data=dict(outage, seconds=round(outage["end"] - outage["start"])))
+    return outage
+
+
+def _close_outage(state, end, logger):
+    """Record a finished outage and clear the one in progress. Returns it, or None for a blip."""
+    _write_json_file(_OUTAGE_NOW_FILE, {}, logger)
+    if state.get("fails", 0) < _OUTAGE_CONFIRM:
+        return None
+    outage = {"start": state["start"], "end": max(end, state["start"])}
+    outages = [o for o in _load_outages() if outage["end"] - o["end"] <= _OUTAGE_KEEP] + [outage]
+    _write_json_file(_OUTAGE_FILE, outages, logger)
     return outage
 
 
@@ -3223,7 +3241,7 @@ def _execute_run(settings, logger, manual=False, progress=None):
             _set_recheck(logger, None)  # the failure is reported instead
         if _discord_post_mode(settings) == "every" or "failed" not in previous_alerts:
             held = [] if "failed" in previous_alerts else [{"kind": "alert", "codes": ["failed"], "text": alerts["failed"][1]}]
-            _send(settings, _discord_error_payload(str(exc), style), logger, alert=True, manual=manual, held=held)
+            _send(settings, _discord_error_payload(str(exc), style), logger, alert=bool(held), manual=manual, held=held)
         _save_alert_state(logger, alerts, previous)
         _notify_json(settings, "test_failed", logger, text=f"Speedtest failed: {_clip(str(exc), 1900)}",
                      data={"error": str(exc), "manual": manual}, alerts=alerts)
@@ -3265,7 +3283,7 @@ def _execute_run(settings, logger, manual=False, progress=None):
         new = {c: v for c, v in alerts.items() if c not in previous_alerts}
         held = [{"kind": "alert", "codes": [c], "text": v[1]} for c, v in new.items()]
         posted = _send(settings, _alert_payload(payload, alerts, cleared, style, notes), logger,
-                       alert=bool(alerts or cleared), manual=manual, held=held, cleared=cleared)
+                       alert=bool(new or cleared), manual=manual, held=held, cleared=cleared)
     _save_alert_state(logger, alerts, previous)
     plain = _format_discord_message(summary, _discord_include_ip(settings))
     _notify_json(settings, "result", logger, text=_alert_payload(plain, alerts, cleared, "plain", notes, escape=False),
