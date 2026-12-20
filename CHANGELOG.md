@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.6.3
+
+- Fixed: with Discord posts set to every result and Hold alerts until morning, results during quiet hours were not posted at all while an alert from earlier was still active. They are now posted silently, as described. Repeated failed tests at night are handled the same way.
+- Fixed: an outage could be reported as lasting days if Alert: outages was turned off and on again during it, or if Dispatcharr was stopped during it. Turning the setting off now forgets an outage in progress, and after a gap in the checks, an outage ends at the last check that saw it.
+
 ## 2.6.2
 
 - Discord posts can no longer ping anyone: text from outside Packet Slapper, such as a provider's channel name, an Ookla server or ISP name or an error message, could have contained @everyone, @here or a role mention.

@@ -175,7 +175,8 @@ def test_outage_is_recorded_and_posted_when_back(r):
     assert tick(r.settings, r.logger, online=True, now=t) is None
     assert tick(r.settings, r.logger, online=False, now=t + 60) is None
     assert tick(r.settings, r.logger, online=False, now=t + 120) == "down"
-    assert tick(r.settings, r.logger, online=False, now=t + 180) is None
+    for minute in range(3, 16):  # checked every minute while it's down
+        assert tick(r.settings, r.logger, online=False, now=t + 60 * minute) is None
     outage = tick(r.settings, r.logger, online=True, now=t + 960)
     assert outage == {"start": t + 60, "end": t + 960}
     assert r.ps._load_outages() == [outage]
@@ -353,3 +354,57 @@ def test_online_check_uses_a_plain_socket(env):
         listener.close()
     assert online(targets=(("127.0.0.1", port),), timeout=1) is False
     assert "create_connection" not in open(e.ps.__file__).read()
+
+
+# --- 2.6.3 fixes ---
+
+def test_ongoing_alert_overnight_still_posts_silently_in_hold_mode(r):
+    r.settings.update(discord_post_mode="every", alert_min_upload_mbps=50, recheck_before_alerting=False)
+    r.ps._do_one_run(r.settings, r.logger, manual=False)  # the alert starts in the daytime
+    quiet_now(r, "hold")
+    r.ps._do_one_run(r.settings, r.logger, manual=False)  # still there at night
+    assert [p["silent"] for p in r.posts] == [False, True]
+    assert r.ps._load_held() == []
+
+
+def test_repeated_failures_overnight_post_silently_in_hold_mode(r):
+    def broken(logger, server_id=None, auto_update=True):
+        raise RuntimeError("no route to host")
+    r.ps._run_speedtest = broken
+    r.settings["discord_post_mode"] = "every"
+    r.ps._do_one_run(r.settings, r.logger, manual=False)
+    quiet_now(r, "hold")
+    r.ps._do_one_run(r.settings, r.logger, manual=False)
+    assert [p["silent"] for p in r.posts] == [False, True]
+
+
+def test_turning_outages_off_forgets_an_outage_in_progress(r):
+    t = time.time() - 5 * 86400
+    for i, up in enumerate((True, False, False)):
+        r.ps._outage_tick(r.settings, r.logger, online=up, now=t + 60 * i)
+    r.settings["watch_outages"] = False
+    r.ps._outage_tick(r.settings, r.logger, online=True, now=t + 600)
+    assert r.ps._outage_now() == {}
+    r.settings["watch_outages"] = True
+    assert r.ps._outage_tick(r.settings, r.logger, online=True) is None
+    assert r.ps._load_outages() == [] and r.posts == []
+
+
+def test_outage_ends_at_the_last_check_after_a_gap(r):
+    t = time.time() - 5 * 86400
+    for i, up in enumerate((True, False, False, False)):
+        r.ps._outage_tick(r.settings, r.logger, online=up, now=t + 60 * i)
+    # Dispatcharr was stopped for days; the first check after it is fine
+    assert r.ps._outage_tick(r.settings, r.logger, online=True) is None
+    assert r.ps._load_outages() == [{"start": t + 60, "end": t + 240}]
+    assert r.posts == [] and r.ps._outage_now() == {}
+
+
+def test_new_outage_after_a_gap_starts_fresh(r):
+    t = time.time() - 86400
+    for i, up in enumerate((True, False, False)):
+        r.ps._outage_tick(r.settings, r.logger, online=up, now=t + 60 * i)
+    now = time.time()
+    r.ps._outage_tick(r.settings, r.logger, online=False, now=now)  # down again, a day later
+    assert r.ps._outage_now()["start"] == now
+    assert r.ps._load_outages() == [{"start": t + 60, "end": t + 180}]

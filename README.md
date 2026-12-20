@@ -170,7 +170,7 @@ The report is built from daily totals that Packet Slapper keeps for 92 days. **R
 
 ### Outages
 
-With **Alert: outages** turned on, Packet Slapper makes a quick connection every minute to 1.1.1.1, 8.8.8.8 or 9.9.9.9 to check that it can reach the internet. The connection is closed as soon as it opens, so no data is sent. The check opens a TCP connection to port 443, the port used for HTTPS. Packet Slapper uses this instead of a ping because some containers don't allow pings, and some VPNs and firewalls drop them, which would report outages that didn't happen. When none of them answer for 2 minutes in a row, Packet Slapper records an outage and skips scheduled tests until the connection is back. Discord then gets a post such as "Connection down 02:04 to 02:19 (15m)". **Status** shows an outage in progress, or the number of outages in the last 7 days and when the last one happened. The weekly summary and the monthly report list them too. This is off by default; to turn it on, turn on **Alert: outages** under **Alerts**.
+With **Alert: outages** turned on, Packet Slapper makes a quick connection every minute to 1.1.1.1, 8.8.8.8 or 9.9.9.9 to check that it can reach the internet. The connection is closed as soon as it opens, so no data is sent. The check opens a TCP connection to port 443, the port used for HTTPS. Packet Slapper uses this instead of a ping because some containers don't allow pings, and some VPNs and firewalls drop them, which would report outages that didn't happen. When none of them answer for 2 minutes in a row, Packet Slapper records an outage and skips scheduled tests until the connection is back. Discord then gets a post such as "Connection down 02:04 to 02:19 (15m)". **Status** shows an outage in progress, or the number of outages in the last 7 days and when the last one happened. The weekly summary and the monthly report list them too. If the checks stop during an outage, for example because Dispatcharr was stopped, the outage is recorded as ending at the last check that saw it, since what happened afterwards is unknown. This is off by default; to turn it on, turn on **Alert: outages** under **Alerts**.
 
 ## Alerts
 
@@ -208,7 +208,7 @@ VPN alerts and failed tests are always reported immediately, as are the results 
 To keep Discord from waking you at night, enter a time range in **Quiet hours** under **Discord**, for example `22:00-07:00`, in your timezone. Then choose what happens during quiet hours in **During quiet hours**:
 
 - **Post without a notification**: everything is posted as usual, but silently. Posts show up in the channel without a notification on your phone.
-- **Hold alerts until morning**: results are posted silently, and alerts wait until quiet hours end. Then a single post lists them with the time each one started and whether it has cleared, for example "⚠ 02:14 · Download 150 Mbps is below your 200 Mbps alert. (cleared by 02:45)". An alert that is still active is marked "(still happening)".
+- **Hold alerts until morning**: results are posted silently, and new alerts wait until quiet hours end. Then a single post lists them with the time each one started and whether it has cleared, for example "⚠ 02:14 · Download 150 Mbps is below your 200 Mbps alert. (cleared by 02:45)". An alert that is still active is marked "(still happening)".
 
 Tests you start yourself with **Run** always post normally. **Status** shows your quiet hours and how many alerts are being held.
 
