@@ -742,6 +742,16 @@ def _clip(text, limit):
     return text if len(text) <= limit else text[: limit - 1] + "\u2026"
 
 
+def _clip_lines(text, limit):
+    """Like _clip, but drops whole lines from the end, so no link or bold text is cut in half.
+    A single line longer than the limit is cut the usual way."""
+    text = str(text)
+    if len(text) <= limit:
+        return text
+    cut = text.rfind("\n", 0, limit - 2)
+    return text[:cut] + "\n\u2026" if cut > 0 else _clip(text, limit)
+
+
 def _loaded_latency(direction):
     """Loaded latency in ms for one direction, or None if the CLI didn't report it."""
     value = ((direction or {}).get("latency") or {}).get("iqm")
@@ -1727,7 +1737,7 @@ def _held_line(h, settings, active_codes):
 
 def _held_payload(held, settings, active_codes, style):
     lines = [_held_line(h, settings, active_codes) for h in held]
-    alerts = sum(1 for h in held if h.get("kind") in ("alert", "outage"))
+    alerts = sum(1 for h in held if h.get("kind") in ("alert", "outage", "event"))
     title = f"While quiet hours were on: {_plural(alerts, 'alert')}" if alerts else "While quiet hours were on"
     if style == "plain":
         return _clip(f"**{title}**\n" + "\n".join(f"> {line}" for line in lines), 1990)
@@ -2307,6 +2317,7 @@ _SYM = {
 }
 # Discord turns these into colored emoji; in posts they become plain arrows like the rest.
 _DISCORD_ARROWS = str.maketrans({"\u2b07": "\u2193", "\u2b06": "\u2191"})
+_DISCORD_MAX_CONTENT = 2000
 _LOGO_URL = "https://raw.githubusercontent.com/write-erase/packet-slapper/main/logo.png"
 _PLAN_BAR_CELLS = 10
 
@@ -2340,7 +2351,8 @@ def _dress_for_discord(payload):
     body.setdefault("avatar_url", _LOGO_URL)
     body["allowed_mentions"] = {"parse": []}  # nothing in a post can ping anyone
     if isinstance(body.get("content"), str):
-        body["content"] = body["content"].translate(_DISCORD_ARROWS)
+        # Discord rejects a message over 2,000 characters, so a long one is shortened instead.
+        body["content"] = _clip_lines(body["content"].translate(_DISCORD_ARROWS), _DISCORD_MAX_CONTENT)
     for embed in body.get("embeds") or []:
         for key in ("title", "description"):
             if isinstance(embed.get(key), str):

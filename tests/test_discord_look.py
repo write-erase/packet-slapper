@@ -94,3 +94,16 @@ def test_dressing_leaves_the_original_payload_alone():
     before = json.dumps(payload)
     dressed(payload)
     assert json.dumps(payload) == before
+
+
+def test_long_plain_posts_fit_discords_limit():
+    lines = [f"> Line {i}: <https://www.speedtest.net/result/c/{i:04d}>" + "x" * 40 for i in range(60)]
+    content = ps._dress_for_discord("\n".join(lines))["content"]
+    assert len(content) <= 2000
+    assert content.endswith("\n\u2026")
+    assert all(line.endswith("x" * 40) for line in content.split("\n")[:-1])  # only whole lines kept
+
+
+def test_short_posts_are_untouched():
+    assert ps._dress_for_discord("hello")["content"] == "hello"
+    assert len(ps._dress_for_discord("y" * 2500)["content"]) == 2000  # one long line: cut the usual way

@@ -408,3 +408,12 @@ def test_new_outage_after_a_gap_starts_fresh(r):
     r.ps._outage_tick(r.settings, r.logger, online=False, now=now)  # down again, a day later
     assert r.ps._outage_now()["start"] == now
     assert r.ps._load_outages() == [{"start": t + 60, "end": t + 180}]
+
+
+def test_morning_post_counts_buffering_alerts(r):
+    held = [{"at": 0, "kind": "outage", "text": "Connection down 02:04 to 02:19 (15m)"},
+            {"at": 0, "kind": "event", "text": "Buffering in Dispatcharr: 6 times"},
+            {"at": 0, "kind": "event", "text": "Buffering in Dispatcharr: 4 times"},
+            {"at": 0, "kind": "cleared", "text": "Back to normal"}]
+    embed = r.ps._held_payload(held, r.settings, set(), "embed")["embeds"][0]
+    assert embed["title"] == "While quiet hours were on: 3 alerts"
