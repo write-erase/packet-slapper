@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.6.4
+
+- Fixed: a plain-text Discord post longer than Discord's 2,000-character limit was rejected and never appeared. This could happen to a result with several alerts at once. Long posts are now shortened at the last whole line.
+- Fixed: the title of the post sent when quiet hours end didn't count buffering alerts. It now counts every alert in the post.
+
 ## 2.6.3
 
 - Fixed: with Discord posts set to every result and Hold alerts until morning, results during quiet hours were not posted at all while an alert from earlier was still active. They are now posted silently, as described. Repeated failed tests at night are handled the same way.
