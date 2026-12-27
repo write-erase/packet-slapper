@@ -1865,10 +1865,12 @@ def _outage_tick(settings, logger, online=None, now=None):
             _write_json_file(_OUTAGE_NOW_FILE, state, logger)
             if state["fails"] == _OUTAGE_CONFIRM:
                 logger.warning(f"Packet Slapper: the connection looks down (since {_short_time(state['start'], settings)})")
+                _publish_outage(settings, logger)
                 return "down"
             return None
     text = _fmt_outage(outage, settings)
     logger.warning(f"Packet Slapper: connection is back. {text}")
+    _publish_outage(settings, logger)
     style = _discord_style(settings)
     if style == "plain":
         payload = f"\u2705 **Connection is back.** {text}"
@@ -3258,7 +3260,7 @@ def _execute_run(settings, logger, manual=False, progress=None):
         _notify_json(settings, "test_failed", logger, text=f"Speedtest failed: {_clip(str(exc), 1900)}",
                      data={"error": str(exc), "manual": manual}, alerts=alerts)
         if prometheus:
-            _publish_metrics(logger, ok=False)
+            _publish_metrics(logger, ok=False, alerts=alerts, settings=settings)
         return {"status": "error", "message": f"\u274c Speedtest failed: {exc}"}
 
     progress(90, "Checking alerts and sending results")
@@ -3307,7 +3309,7 @@ def _execute_run(settings, logger, manual=False, progress=None):
     elif posted is False:
         ui_message += " | Discord \u2717 (see log)"
 
-    if prometheus and not _publish_metrics(logger, ok=True, summary=summary):
+    if prometheus and not _publish_metrics(logger, ok=True, summary=summary, alerts=alerts, settings=settings):
         # The test itself worked, so this isn't retried early: that would spend bandwidth on a
         # new test every minute for as long as Redis is down.
         return {"status": "publish_error", "message": ui_message + " | Prometheus \u2717 (see log)",
@@ -3575,7 +3577,53 @@ _NOT_IN_METRICS = ("exit_ip", "exit_ip_was", "buffering", "usual", "vs_usual", "
                    "time_iso", "capacity")
 
 
-def _publish_metrics(logger, ok, summary=None):
+_ALERT_CODES = ("vpn", "download", "upload", "loss", "loaded", "bloat", "usual", "failed")
+
+
+def _outage_metrics(settings):
+    """The outage fields for Prometheus, or None when Alert: outages is off."""
+    if not _watch_outages(settings):
+        return None
+    now = time.time()
+    state = _outage_now()
+    active = state.get("fails", 0) >= _OUTAGE_CONFIRM
+    outages = _load_outages()
+    last = outages[-1] if outages else None
+    return {
+        "active": 1 if active else 0,
+        "since_timestamp_seconds": state["start"] if active else None,
+        "last_7d": sum(1 for o in outages if now - o["start"] <= 7 * 86400),
+        "last_duration_seconds": round(last["end"] - last["start"]) if last else None,
+        "last_end_timestamp_seconds": last["end"] if last else None,
+    }
+
+
+def _apply_outage_metrics(state, settings):
+    outage = _outage_metrics(settings) if settings is not None else None
+    if outage is None:
+        state.pop("outage", None)
+    else:
+        state["outage"] = outage
+
+
+def _publish_outage(settings, logger):
+    """Update the outage fields in the Prometheus key when an outage starts or ends. Best effort."""
+    if not settings.get("prometheus_enabled", False):
+        return
+    try:
+        client = _get_redis_client(logger)
+        if client is None:
+            return
+        state = _redis_get_json(client, _METRICS_KEY) or {}
+        if not isinstance(state, dict):
+            state = {}
+        _apply_outage_metrics(state, settings)
+        client.set(_METRICS_KEY, json.dumps(state, allow_nan=False))
+    except Exception as exc:
+        logger.debug(f"Packet Slapper: could not publish the outage for Prometheus: {exc}")
+
+
+def _publish_metrics(logger, ok, summary=None, alerts=None, settings=None):
     """Write this run to the key the Dispatcharr Exporter reads. Returns True once Redis confirms it.
 
     A failed run only updates the attempt fields, so the last good numbers stay visible
@@ -3602,6 +3650,13 @@ def _publish_metrics(logger, ok, summary=None):
                 # The exit IP stays out of the metrics key: Prometheus data tends to travel
                 # further (Grafana, shared dashboards) than the Dispatcharr UI does.
                 state["result"] = {k: v for k, v in summary.items() if k not in _NOT_IN_METRICS}
+                capacity = summary.get("capacity")
+                if capacity:
+                    state["result"]["capacity_viewers"] = capacity["viewers"]
+                    state["result"]["capacity_streams"] = capacity["streams"]
+            if alerts is not None:
+                state["alerts"] = {code: 1 if code in alerts else 0 for code in _ALERT_CODES}
+            _apply_outage_metrics(state, settings)
             try:
                 payload = json.dumps(state, allow_nan=False)
             except ValueError as exc:  # bad data, retrying can't fix it

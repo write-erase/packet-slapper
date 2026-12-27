@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.7.0
+
+- More for Prometheus: with Publish results for Prometheus on, Packet Slapper now also stores which alerts are active, the Room for estimate (remote viewers and provider streams), and, with Alert: outages on, whether an outage is in progress, when it started, the outages in the last 7 days and the last one's length. Outage changes are stored as they happen, not only after a test. The Dispatcharr Exporter serves these as metrics once it supports them.
+
 ## 2.6.4
 
 - Fixed: a plain-text Discord post longer than Discord's 2,000-character limit was rejected and never appeared. This could happen to a result with several alerts at once. Long posts are now shortened at the last whole line.
