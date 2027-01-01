@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.7.1
+
+- Speedtest CLI 1.3.0 is now the minimum. Ookla released it in December 2026 as the first update since 1.2.0 in 2022, with updated built-in libraries (mbed TLS, libcurl and zlib). Any install on an older CLI, or on one of unknown version, is updated to 1.3.0, even with Keep the Speedtest CLI up to date turned off, and 1.2.0 is no longer downloaded. If the update fails, the old CLI is used until it succeeds on a later test. Every downloaded CLI must now pass a startup check before it replaces the current one.
+- Status shows the Speedtest CLI version.
+- Fixed: after a Dispatcharr restart, Status said "No runs yet" even when there were tests in the history. It now shows the latest test from the history.
+- Status now says "Usual numbers after 5 tests in 7 days", since only tests from the last 7 days count.
+
 ## 2.7.0
 
 - More for Prometheus: with Publish results for Prometheus on, Packet Slapper now also stores which alerts are active, the Room for estimate (remote viewers and provider streams), and, with Alert: outages on, whether an outage is in progress, when it started, the outages in the last 7 days and the last one's length. Outage changes are stored as they happen, not only after a test. The Dispatcharr Exporter serves these as metrics once it supports them.

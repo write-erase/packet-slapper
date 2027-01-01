@@ -51,7 +51,7 @@ def test_no_usual_until_five_tests(ps):
         out, posts = ps.test()
         assert "usual" not in out["result"]
         assert field(posts[0], "usual") is None
-    assert "Usual numbers after 5 tests (4 so far)" in ps.status(ps.ps.Plugin())
+    assert "Usual numbers after 5 tests in 7 days (4 so far)" in ps.status(ps.ps.Plugin())
 
 
 def test_normal_result_says_normal(ps):
@@ -384,7 +384,7 @@ def test_history_entries_with_bad_timestamps_are_ignored(ps):
     with open(ps.ps._history_path(), "w") as fh:
         json.dump([{"at": "yesterday", "ok": True}, {"at": True, "ok": True}, "junk", {"ok": True}], fh)
     out, _ = ps.test()
-    assert out["status"] == "ok" and "Usual numbers after 5 tests (1 so far)" in ps.status(ps.ps.Plugin())
+    assert out["status"] == "ok" and "Usual numbers after 5 tests in 7 days (1 so far)" in ps.status(ps.ps.Plugin())
 
 
 def test_history_drops_tests_older_than_15_days(ps):

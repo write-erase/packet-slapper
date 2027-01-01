@@ -53,7 +53,7 @@ SPEEDTEST_CHECKED_FILE = os.path.join(BIN_DIR, "speedtest.checked")  # mtime = l
 # Known-good CLI version, used for a first install and as the floor when looking for
 # newer releases. Newer releases are picked up automatically (see _ensure_speedtest_binary),
 # so this never needs bumping.
-SPEEDTEST_CLI_BASE_VERSION = "1.2.0"
+SPEEDTEST_CLI_BASE_VERSION = "1.3.0"  # also the minimum: 1.3.0 replaced 2022's 1.2.0 and its old libraries
 _CLI_URL = "https://install.speedtest.net/app/cli/ookla-speedtest-{version}-linux-{arch}.tgz"
 _UPDATE_CHECK_INTERVAL = 24 * 3600  # look for a newer CLI at most once a day (shared by all workers)
 _CLI_CHECK_LOCK_KEY = "packet_slapper:cli_check"  # lets one worker do the startup install/check
@@ -316,15 +316,14 @@ def _install_cli(version, arch, logger):
                     shutil.copyfileobj(src, out)
                 # Owner-only: only the user Dispatcharr runs as needs to execute it.
                 os.chmod(staged, 0o700)
-        if version != SPEEDTEST_CLI_BASE_VERSION:
-            # A release we haven't seen before: make sure it starts on this system before it
-            # replaces the working one. If it doesn't, the old binary stays in place.
-            try:
-                check = subprocess.run([staged, "--version"], capture_output=True, text=True, timeout=20, env=_cli_env())
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                raise RuntimeError(f"the new CLI would not start ({exc})") from exc
-            if check.returncode != 0:
-                raise RuntimeError(f"the new CLI failed its startup check (exit code {check.returncode})")
+        # Make sure it starts on this system before it replaces the working one. If it
+        # doesn't, the old binary stays in place.
+        try:
+            check = subprocess.run([staged, "--version"], capture_output=True, text=True, timeout=20, env=_cli_env())
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RuntimeError(f"the new CLI would not start ({exc})") from exc
+        if check.returncode != 0:
+            raise RuntimeError(f"the new CLI failed its startup check (exit code {check.returncode})")
         os.replace(staged, SPEEDTEST_BIN)
         version_tmp = f"{SPEEDTEST_VERSION_FILE}.new.{os.getpid()}"
         with open(version_tmp, "w") as fh:
@@ -362,6 +361,12 @@ def _mark_update_checked():
         pass
 
 
+def _cli_outdated(installed):
+    """True when the installed CLI is older than SPEEDTEST_CLI_BASE_VERSION, or its version is unknown."""
+    have = _version_tuple(installed) if installed else None
+    return not have or have < _version_tuple(SPEEDTEST_CLI_BASE_VERSION)
+
+
 def _ensure_speedtest_binary(logger, auto_update=True):
     """Make sure the Ookla CLI is installed and, if auto_update is on, at most once a day
     upgrade it to the newest release.
@@ -374,7 +379,9 @@ def _ensure_speedtest_binary(logger, auto_update=True):
     with _install_lock:  # a background pre-install and a Run Now click mustn't both install
         installed = _installed_cli_version()
         have_binary = os.path.isfile(SPEEDTEST_BIN) and os.access(SPEEDTEST_BIN, os.X_OK)
-        if have_binary and (not auto_update or (installed and not _update_check_due())):
+        # Older than the minimum (or of unknown version): replaced whatever auto_update says.
+        outdated = _cli_outdated(installed)
+        if have_binary and not outdated and (not auto_update or not _update_check_due()):
             return SPEEDTEST_BIN
 
         arch = _arch_suffix()
@@ -390,10 +397,10 @@ def _ensure_speedtest_binary(logger, auto_update=True):
                 logger.warning(f"Packet Slapper: could not check for a newer Speedtest CLI ({exc})")
             _mark_update_checked()  # also on failure: don't hammer the CDN while it's unreachable
 
-        if have_binary and installed and (target is None or target == installed):
+        if have_binary and not outdated and (target is None or target == installed):
             return SPEEDTEST_BIN
 
-        attempts = [v for v in (target, floor if not have_binary else None) if v] or [floor]
+        attempts = [v for v in (target, floor if (not have_binary or outdated) else None) if v] or [floor]
         last_error = None
         for version in dict.fromkeys(attempts):  # de-duplicated, in order
             try:
@@ -403,7 +410,11 @@ def _ensure_speedtest_binary(logger, auto_update=True):
                 last_error = exc
                 logger.warning(f"Packet Slapper: {exc}")
         if have_binary:
-            logger.warning(f"Packet Slapper: keeping the installed Speedtest CLI ({installed or 'unknown version'})")
+            if outdated:
+                logger.warning(f"Packet Slapper: couldn't update the Speedtest CLI {installed or '(unknown version)'} "
+                               f"to {SPEEDTEST_CLI_BASE_VERSION}; using it for now and trying again on the next test")
+            else:
+                logger.warning(f"Packet Slapper: keeping the installed Speedtest CLI ({installed or 'unknown version'})")
             return SPEEDTEST_BIN
         raise last_error
 
@@ -4193,7 +4204,17 @@ def _describe_scheduler(settings, logger):
         icon = _LAST_RUN_ICONS.get(last.get("status"), "")
         parts.append(f"Last run {_short_time(last['at'], settings)} ({kind}) {icon} {last.get('detail')}".replace("  ", " "))
     else:
-        parts.append("No runs yet")
+        # The last-run record lives in Redis, which a Dispatcharr restart clears; the history doesn't.
+        tested = [h for h in _load_history() if not h.get("skipped")]
+        if tested:
+            h = tested[-1]
+            if h.get("ok") and isinstance(h.get("down"), (int, float)) and isinstance(h.get("up"), (int, float)):
+                detail = f"{_LAST_RUN_ICONS['ok']} \u2193 {h['down']:.1f} Mbps / \u2191 {h['up']:.1f} Mbps"
+            else:
+                detail = _LAST_RUN_ICONS["error"] + " failed"
+            parts.append(f"Last test {_short_time(h['at'], settings)} {detail}")
+        else:
+            parts.append("No runs yet")
 
     usual = _usual(_load_history())
     if usual:
@@ -4206,7 +4227,7 @@ def _describe_scheduler(settings, logger):
             parts.append(f"Room for {_fmt_capacity(cap)}")
     else:
         good = sum(1 for h in _load_history() if h.get("ok") and time.time() - h["at"] <= _USUAL_WINDOW)
-        parts.append(f"Usual numbers after {_USUAL_MIN_TESTS} tests ({good} so far)")
+        parts.append(f"Usual numbers after {_USUAL_MIN_TESTS} tests in 7 days ({good} so far)")
 
     history = _load_history()
     trend = _trend_text(history)
@@ -4254,6 +4275,11 @@ def _describe_scheduler(settings, logger):
     if skips and skips.get("count"):
         n = int(skips["count"])
         parts.append(f"Skipped {n}\u00d7 (someone watching)")
+
+    cli = _installed_cli_version()
+    if cli:
+        note = f" (updating to {SPEEDTEST_CLI_BASE_VERSION})" if _cli_outdated(cli) else ""
+        parts.append(f"Speedtest CLI {cli}{note}")
 
     if not shared:
         parts.append("(this worker only: Redis unavailable)")
